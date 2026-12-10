@@ -506,13 +506,15 @@ route('POST', '/account/(\\d+)/password', async (ctx) => {
 
 // 遊戲大廳（能下注的帳號）；上線可以預覽線下任何能下注帳號看到的前台
 async function lobbyFor(db, acc) {
+  const sw = await gameSwitches(db);
   return {
     ok: true,
     account: publicAccount(acc),
     eff_status: await effectiveStatus(db, acc),
     line: await lineInfo(db, acc),
     cats: LOBBY_CATS,
-    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: !!LIVE_GAMES[g.id] })),
+    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: !!LIVE_GAMES[g.id], maint: !!LIVE_GAMES[g.id] && gameOff(sw, g.id) })),
+    demo_maint: gameOff(sw, 'demo-slot'),
   };
 }
 
@@ -648,6 +650,7 @@ route('POST', '/game/demo-slot/spin', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
   const b = await readJson(ctx.request);
+  if (gameOff(await gameSwitches(ctx.db), 'demo-slot')) throw new HttpError(MAINT_MSG('測試老虎機'), 503, 'maintenance');
   const stake = Number(b.stake);
   if (!Number.isInteger(stake) || stake < 1 || stake > LIMITS.maxBet) throw new HttpError(`每注 1～${LIMITS.maxBet.toLocaleString('en-US')} 點`);
   const { mult, reels } = demoSpin();
@@ -855,6 +858,38 @@ route('POST', '/fx', async (ctx) => {
 });
 const pickBet = (lim, B) => lim.bets.find((x) => Math.abs(x - B) < 1e-9); // 找回級距裡的那個數字（避免小數誤差）
 
+// ---- 遊戲開關（維護）：大股東可以關掉某一款，或一次關掉全部。關掉後不能進遊戲、不能下新的一注；已經成立的注單不受影響 ----
+const SWITCH_GAMES = () => [{ id: '*', name: '全部遊戲' }, { id: 'demo-slot', name: '測試老虎機' }, ...Object.keys(LIVE_GAMES).map((id) => ({ id, name: LIVE_GAMES[id].name }))];
+let SW_CACHE = null, SW_AT = 0;
+async function gameSwitches(db) {
+  if (SW_CACHE && Date.now() - SW_AT < 10000) return SW_CACHE;
+  const m = {};
+  try { const r = await db.prepare('SELECT game_id FROM game_switch WHERE off = 1').all(); for (const x of r.results || []) m[x.game_id] = true; } catch {}
+  SW_CACHE = m; SW_AT = Date.now();
+  return m;
+}
+const gameOff = (sw, id) => !!(sw['*'] || sw[id]);
+const MAINT_MSG = (name) => `${name} 維護中，請稍後再來`;
+route('GET', '/game-switch', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以開關遊戲', 403, 'forbidden');
+  SW_CACHE = null;
+  const sw = await gameSwitches(ctx.db);
+  return json({ ok: true, items: SWITCH_GAMES().map((g) => ({ id: g.id, name: g.name, off: !!sw[g.id] })) });
+});
+route('POST', '/game-switch', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以開關遊戲', 403, 'forbidden');
+  const b = await readJson(ctx.request);
+  const g = SWITCH_GAMES().find((x) => x.id === b.game_id);
+  if (!g) throw new HttpError('找不到這款遊戲', 404);
+  const off = b.off ? 1 : 0;
+  await ctx.db.prepare('INSERT INTO game_switch (game_id, off, updated_at, updated_by) VALUES (?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at, updated_by = excluded.updated_by').bind(g.id, off, now(), me.id).run();
+  SW_CACHE = null;
+  await opLog(ctx, me, me.id, 'set_game_switch', { game: g.name, off: !!off });
+  return json({ ok: true, id: g.id, off: !!off });
+});
+
 route('POST', '/game/launch', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
@@ -863,6 +898,7 @@ route('POST', '/game/launch', async (ctx) => {
   const g = GAMES.find((x) => x.id === b.game_id);
   if (!g) throw new HttpError('找不到這款遊戲', 404);
   if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
+  if (gameOff(await gameSwitches(ctx.db), g.id)) throw new HttpError(MAINT_MSG(LIVE_GAMES[g.id].name), 503, 'maintenance');
   const token = randomHex(24), t = now();
   // 同一款遊戲再開一次：舊視窗的憑證作廢（免費遊戲、續玩進度一款只能有一份）。不同遊戲可以同時開。
   // 上一個視窗有一局已結算但動畫還沒播完（斷線、關視窗）：帶到新憑證，進遊戲先把那一局播完
@@ -884,8 +920,9 @@ route('POST', '/game/launch', async (ctx) => {
 route('POST', '/game/alive', async (ctx) => {
   const me = await requireLogin(ctx);
   const b = await readJson(ctx.request);
-  const gs = await ctx.db.prepare('SELECT account_id, expires_at, created_at, last_at FROM game_sessions WHERE token = ?').bind(String(b.token || '')).first();
-  return json({ ok: true, alive: !!gs && gs.account_id === me.id && gs.expires_at > now() && !gsIdle(gs, now()), balance: me.balance });
+  const gs = await ctx.db.prepare('SELECT account_id, game_id, expires_at, created_at, last_at FROM game_sessions WHERE token = ?').bind(String(b.token || '')).first();
+  const maint = !!gs && gameOff(await gameSwitches(ctx.db), gs.game_id); // 維護中：遊戲分頁會蓋上「維護中」
+  return json({ ok: true, alive: !!gs && gs.account_id === me.id && gs.expires_at > now() && !gsIdle(gs, now()), maint, balance: me.balance });
 });
 
 const RGS_ALLOW = ['https://dopeslot.net', 'https://www.dopeslot.net'];
@@ -921,6 +958,7 @@ async function rgsHandle(ctx, url, p, method) {
     if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', '帳號已停用，請聯絡上線', 400);
     const lg = LIVE_GAMES[gs.game_id];
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
+    if (p !== '/wallet/end-round' && gameOff(await gameSwitches(db), gs.game_id)) return rgsErr(req, 'ERR_MAINT', MAINT_MSG(lg.name), 400); // 維護中：不能進遊戲、不能下新的一注（用 400，遊戲端才不會自動重送）
     // 股東有綁定國家 IP：不只登入，每次進遊戲、每一注都檢查
     const line = await lineInfo(db, acc);
     try { await checkCountry(db, acc, req, line); } catch (e) { if (e instanceof HttpError) return rgsErr(req, 'ERR_LOC', e.message, 403); throw e; }

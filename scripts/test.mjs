@@ -300,6 +300,47 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
   ok((await bossOk('/fx')).items.find((x) => x.id === 'USD').max_bet === 30 && !(await bossOk('/fx', { rates: { USD: 0 } })).ok, '改回 33；匯率不能是 0');
 }
 
+// 遊戲開關（維護）
+{
+  const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
+  ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
+  let li = await bossOk('/game-switch');
+  ok(li.ok && li.items.length === 5 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋3 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
+  const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+  const Ln = await ag('/game/launch', { game_id: 'neon-city' });
+  const pn = await rgs('/wallet/play', { sessionID: Ln.token, amount: 10e6, mode: 'base' });
+  ok(pn.status === 200, '關閉前 NEON 可以下注');
+  ok((await sw('night-market-tycoon', true)).off === true && (await sw('neon-city', true)).off === true, '關閉夜市大亨、NEON CITY');
+  let lb = await ag('/lobby');
+  const gm = (id) => lb.games.find((x) => x.id === id);
+  ok(gm('night-market-tycoon').maint && gm('neon-city').maint && !gm('fortune-gods-vault').maint && !lb.demo_maint, '大廳：關掉的兩款顯示維護中，其他不受影響');
+  let r1 = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+  ok(!r1.ok && r1.code === 'maintenance' && /維護中/.test(r1.error || r1.message || ''), '維護中不能進遊戲', r1);
+  let p1 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'mt' + Date.now() });
+  ok(p1.status === 400 && p1.j.error === 'ERR_MAINT' && /維護中/.test(p1.j.message), '已經開著的視窗也不能下新的一注（不是 5xx，遊戲不會自動重送）', p1.j);
+  const al = await ag('/game/alive', { token: Lg.token });
+  ok(al.maint === true, '遊戲分頁問得到「維護中」');
+  let pm = await rgs('/wallet/play', { sessionID: Ln.token, amount: 10e6, mode: 'base' });
+  let am = await rgs('/wallet/authenticate', { sessionID: Ln.token });
+  ok(pm.j.error === 'ERR_MAINT' && am.j.error === 'ERR_MAINT', 'NEON 維護中：不能下注、不能進遊戲');
+  const er = await rgs('/wallet/end-round', { sessionID: Ln.token });
+  ok(er.status === 200 && er.j.balance, '維護前已成立的那一局照常結束（end-round）', er.j);
+  const Lf = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+  ok(Lf.ok && (await rgs('/ds/play', { sessionID: Lf.token, bet: 10 })).status === 200, '沒關的財神補庫照常玩');
+  await sw('night-market-tycoon', false); await sw('neon-city', false);
+  p1 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'mt2' + Date.now() });
+  ok(p1.status === 200 && (await ag('/game/launch', { game_id: 'neon-city' })).ok, '重新開放後馬上可以玩', p1.j && p1.j.error);
+  await sw('*', true);
+  lb = await ag('/lobby');
+  const d1 = await ag('/game/demo-slot/spin', { stake: 10 });
+  r1 = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+  ok(lb.demo_maint && lb.games.filter((x) => x.live).every((x) => x.maint) && d1.code === 'maintenance' && r1.code === 'maintenance', '全部遊戲關閉：每一款和測試老虎機都不能玩');
+  await sw('*', false);
+  ok((await ag('/game/demo-slot/spin', { stake: 10 })).ok && (await bossOk('/game-switch')).items.every((x) => !x.off), '全部重新開放');
+}
+
+
 // 重送保護、斷線續玩
 {
   const Ld = await ag('/game/launch', { game_id: 'night-market-tycoon' });

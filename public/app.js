@@ -401,14 +401,14 @@ function lobbyHtml(d) {
     </div>
     ${d.eff_status === 'nobet' ? '<div class="card" style="border-color:var(--warn)">帳號停押中，暫時不能下注。</div>' : ''}
     <h2>測試遊戲 <span class="muted" style="font-size:13px;font-weight:400">伺服器算結果，真的扣額度、會進注單和報表</span></h2>
-    <div class="games"><button class="game demo-tile" data-demo><span class="demo-reels">7 💎 🍒</span><span class="gname">測試老虎機</span></button></div>
+    <div class="games"><button class="game demo-tile${d.demo_maint ? ' soon' : ''}" data-demo${d.demo_maint ? ' data-maint="1"' : ''}>${d.demo_maint ? '<span class="gsoon">維護中</span>' : ''}<span class="demo-reels">7 💎 🍒</span><span class="gname">測試老虎機</span></button></div>
     ${d.cats.map((c, i) => {
       const gs = d.games.filter((g) => g.cat === i);
       if (!gs.length) return '';
       return `<h2>${esc(c)}</h2><div class="games">${gs.map((g) => `
-        <button class="game ${g.live ? '' : 'soon'}" data-game="${esc(g.id)}" style="background-color:${esc(g.color)}">
+        <button class="game ${g.live && !g.maint ? '' : 'soon'}" data-game="${esc(g.id)}"${g.maint ? ' data-maint="1"' : ''} style="background-color:${esc(g.color)}">
           <img src="${esc(g.tile)}" alt="" loading="lazy" onerror="this.remove()">${g.art ? `<img class="gart" src="${esc(g.art)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
-          ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}${g.live ? '' : '<span class="gsoon">接線中</span>'}
+          ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}${g.maint ? '<span class="gsoon">維護中</span>' : g.live ? '' : '<span class="gsoon">接線中</span>'}
           <span class="gname">${esc(g.name)}</span>
         </button>`).join('')}</div>`;
     }).join('')}`;
@@ -417,12 +417,13 @@ function bindLobby(root) {
   // 進遊戲：開新分頁（/play 是自家網域的遊戲頁，憑證不會出現在網址列）。同一款再點一次會回到同一個分頁。
   root.querySelectorAll('[data-game]').forEach((b) => b.onclick = () => {
     if (S.preview) return toast('預覽模式不能進遊戲', true);
+    if (b.dataset.maint) return toast('這款遊戲維護中，請稍後再來');
     if (b.classList.contains('soon')) return toast('這款還在接錢包，先玩 NEON CITY 或測試老虎機');
     const url = '/play?g=' + encodeURIComponent(b.dataset.game);
     const w = window.open(url, 'hcgame-' + b.dataset.game);
     if (w) { try { w.focus(); } catch {} } else location.href = url + '&s=1'; // 瀏覽器擋新分頁時，改在原頁開
   });
-  root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
+  root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => b.dataset.maint ? toast('這款遊戲維護中，請稍後再來') : S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
 }
 // 從遊戲分頁切回來時，把額度更新成最新的
 let lastSync = 0;
@@ -561,7 +562,7 @@ async function openBet(id) {
 }
 
 // ---------- 紀錄 ----------
-const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', preview_lobby: '預覽前台' };
+const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', preview_lobby: '預覽前台' };
 async function viewLog() {
   const v = document.getElementById('view');
   v.innerHTML = `<h2>我的額度紀錄</h2><div class="card" id="cl">載入中…</div><h2>操作日誌</h2><div class="card" id="ol">載入中…</div>`;
@@ -584,7 +585,29 @@ function viewAcc() {
     </div>`;
   document.getElementById('cp').onclick = () => renderChangePw(false);
   document.getElementById('lo').onclick = async () => { await api('/logout', {}); S.me = null; renderLogin(); };
-  if (a.level === 0) viewFx();
+  if (a.level === 0) { viewSwitch(); viewFx(); }
+}
+// 大股東：遊戲開關。關掉＝維護中，玩家不能進這款、不能下新的一注；已經成立的注單不受影響
+function viewSwitch() {
+  const box = document.createElement('div'); box.className = 'card'; box.id = 'swCard'; document.getElementById('view').appendChild(box);
+  const load = async () => {
+    let d; try { d = await api('/game-switch'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    const allOff = d.items[0].off;
+    box.innerHTML = `<h3 style="margin:0 0 4px">遊戲開關</h3>
+      <div class="muted" style="font-size:13px;line-height:1.5">關掉的遊戲會顯示「維護中」，玩家不能進、不能下新的一注，已經成立的注單不受影響。大約 10 秒內生效。</div>
+      <div style="margin-top:10px">${d.items.map((x, i) => { const off = x.off || (i > 0 && allOff); return `
+        <div class="swrow" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line, rgba(128,128,128,.25))">
+          <div style="flex:1;min-width:0;${i === 0 ? 'font-weight:700' : ''}">${esc(x.name)}</div>
+          <span style="font-size:13px;color:${off ? 'var(--warn, #e0a030)' : 'var(--ok, #3fb37f)'}">${off ? (x.off ? '維護中' : '維護中（全部關閉）') : '開放中'}</span>
+          <button class="btn ${x.off ? '' : 'ghost'}" data-sw="${esc(x.id)}" data-off="${x.off ? 0 : 1}" style="flex:none;width:auto;padding:6px 14px;font-size:13px">${x.off ? '重新開放' : '關閉維護'}</button>
+        </div>`; }).join('')}</div>`;
+    box.querySelectorAll('[data-sw]').forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      try { await api('/game-switch', { game_id: b.dataset.sw, off: b.dataset.off === '1' }); } catch (e) { toast(e.message, true); }
+      await load();
+    });
+  };
+  load();
 }
 // 大股東：匯率表。限紅以台幣為基準，其他幣別的股東線照這張表換成接近的整齊數字
 async function viewFx() {

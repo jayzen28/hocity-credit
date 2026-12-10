@@ -49,15 +49,15 @@ async function launch() {
 }
 
 // 這個視窗的憑證失效了（同一款遊戲在別的視窗或裝置重開、帳號被停用、登入過期）：停掉遊戲，讓玩家選要不要在這裡接著玩
-function kill(msg) {
+function kill(msg, again) {
   if (dead) return;
   dead = true; closePanel();
   $('gf').src = 'about:blank';
-  cover(msg, [{ text: '在這裡繼續玩', fn: launch, gold: true }, toLobby]);
+  cover(msg, [{ text: again || '在這裡繼續玩', fn: launch, gold: true }, toLobby]);
 }
 async function check() {
   if (dead || !token || document.visibilityState !== 'visible') return;
-  try { const d = await api('/game/alive', { token }); if (!d.alive) kill('這款遊戲已在其他視窗開啟。'); }
+  try { const d = await api('/game/alive', { token }); if (d.maint) kill((gameName || '這款遊戲') + ' 維護中，請稍後再來。', '再試一次'); else if (!d.alive) kill('這款遊戲已在其他視窗開啟。'); }
   catch (e) { if (e.status === 401 || e.status === 403) { dead = true; closePanel(); $('gf').src = 'about:blank'; cover(e.status === 401 ? '這個帳號已在其他裝置登入，或登入已過期，請重新登入。' : e.message, [{ text: '去登入', href: '/', gold: true }]); } }
 }
 if (bc) bc.onmessage = (e) => { if (e.data && e.data.game === GAME && e.data.token !== token && token) kill('這款遊戲已在其他視窗開啟。'); };
