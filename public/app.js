@@ -21,7 +21,7 @@ document.addEventListener('click', (e) => {
 });
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n) => Number(n || 0).toLocaleString('zh-TW');
+const fmt = (n) => Number(n || 0).toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 const dt = (ts) => ts ? new Date(ts * 1000).toLocaleString('zh-TW', { hour12: false }) : '—';
 const money = (pts, line) => line && line.unit_value ? `≈ ${fmt(Math.round(pts * line.unit_value * 100) / 100)} ${esc(line.currency_name || '')}` : '';
 
@@ -228,7 +228,7 @@ async function openAccount(id) {
       ${line ? `<div class="stat"><div class="k">代號／幣別</div><div class="v" style="font-size:16px">${esc(line.code || '—')} · ${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} · ${line.ip_lock ? '限 ' + esc(line.ip_countries) + ' 登入' : '不限地區'}</div></div>` : ''}
     </div>
     <h3>給／收回額度</h3>
-    <form id="cf"><div class="row"><input name="amount" inputmode="numeric" placeholder="點數"><input name="memo" placeholder="備註（例：12/10 回帳 5 萬）"></div>
+    <form id="cf"><div class="row"><input name="amount" inputmode="decimal" placeholder="點數"><input name="memo" placeholder="備註（例：12/10 回帳 5 萬）"></div>
       <div class="row" style="margin-top:8px"><button class="btn" data-dir="1">給額度</button><button class="btn ghost" data-dir="-1">收回額度</button></div>
       <div class="hint">額度從他的上線 ${esc(d.parent.username)} 手上撥（目前可分配 ${fmt(d.parent.balance)} 點）；最多可收回 ${fmt(a.balance)} 點</div></form>
     <h3>設定</h3>
@@ -258,8 +258,8 @@ async function openAccount(id) {
   const cf = document.getElementById('cf');
   cf.querySelectorAll('[data-dir]').forEach((b) => b.onclick = (e) => {
     e.preventDefault();
-    const amt = Math.round(Number(cf.amount.value));
-    if (!amt || amt < 0) return toast('請輸入正整數點數', true);
+    const amt = Math.round(Number(cf.amount.value) * 100) / 100;
+    if (!amt || amt < 0) return toast('請輸入點數（最多小數 2 位）', true);
     submitting(b, async () => {
       await api(`/account/${id}/credit`, { amount: amt * Number(b.dataset.dir), memo: cf.memo.value });
       toast(b.dataset.dir === '1' ? '已給額度' : '已收回額度'); await refreshMe(); openAccount(id);

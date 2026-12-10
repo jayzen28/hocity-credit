@@ -8,6 +8,7 @@ import {
 } from '../../lib/util.js';
 import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
 import { NeonEngine } from '../../lib/neon.js';
+import * as G1 from '../../lib/engines/g1.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -144,6 +145,12 @@ async function opLog(ctx, me, targetId, action, detail) {
     .bind(me.id, targetId, action, JSON.stringify(detail), clientIp(ctx.request), now()).run();
 }
 
+// 額度金額：最多到小數 2 位（老虎機贏分會有小數，收回時要能收乾淨）
+function toPts(v, name) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || Math.abs(Math.round(n * 100) - n * 100) > 1e-6) throw new HttpError(name + '最多到小數 2 位', 400);
+  return Math.round(n * 100) / 100;
+}
 function toInt(v, name) {
   const n = Number(v);
   if (!Number.isInteger(n)) throw new HttpError(name + '必須是整數', 400);
@@ -377,8 +384,8 @@ async function moveCredit(ctx, operator, parentId, childId, amount, memo) {
   const amt = Math.abs(amount);
   // 餘額有 CHECK (balance >= 0)，不夠就整批失敗回滾
   await db.batch([
-    db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').bind(amt, from),
-    db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').bind(amt, to),
+    db.prepare('UPDATE accounts SET balance = ROUND(balance - ?, 2) WHERE id = ?').bind(amt, from),
+    db.prepare('UPDATE accounts SET balance = ROUND(balance + ?, 2) WHERE id = ?').bind(amt, to),
     db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, counterpart, operator_id, memo, created_at)
       SELECT id, ?, ?, balance, ?, ?, ?, ? FROM accounts WHERE id = ?`).bind(amount > 0 ? 'give' : 'return', -amt, to, operator.id, memo, t, from),
     db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, counterpart, operator_id, memo, created_at)
@@ -391,7 +398,7 @@ route('POST', '/account/(\\d+)/credit', async (ctx) => {
   requireActive(me);
   const { t, parent } = await requireManaged(ctx.db, me, ctx.params[0]);
   const b = await readJson(ctx.request);
-  const amount = toInt(b.amount, '金額');
+  const amount = toPts(b.amount, '金額');
   if (amount === 0) throw new HttpError('金額不能是 0');
   if (amount > 0 && amount > parent.balance) throw new HttpError(`額度不足，${parent.username} 目前可分配 ${parent.balance}`);
   if (amount < 0 && -amount > t.balance) throw new HttpError(`最多只能收回 ${t.balance}（下線手上還沒分出去、還沒用掉的額度）`);
@@ -563,23 +570,26 @@ async function betSnapshot(db, acc, cat) {
   return snap;
 }
 
-async function settleRound(ctx, acc, { provider, game_id, game_name, cat, stake, payout, round_id, detail }) {
+async function settleRound(ctx, acc, { provider, game_id, game_name, cat, stake, payout: payoutIn, round_id, detail }) {
+  let payout = payoutIn;
   if (!canBet(acc.level)) throw new HttpError(LEVELS[acc.level] + '帳號不能下注', 403);
   const eff = await effectiveStatus(ctx.db, acc);
   if (eff !== 'active') throw new HttpError(eff === 'nobet' ? '帳號停押中，暫時不能下注' : '帳號狀態不允許下注', 403, 'nobet');
   if (!Number.isInteger(stake) || stake <= 0) throw new HttpError('下注金額不正確');
-  if (!Number.isInteger(payout) || payout < 0) throw new HttpError('派彩金額不正確');
+  // 派彩可以有小數（到 0.01 點），例如老虎機線注贏分
+  if (!Number.isFinite(payout) || payout < 0 || Math.abs(Math.round(payout * 100) - payout * 100) > 1e-6) throw new HttpError('派彩金額不正確');
+  payout = Math.round(payout * 100) / 100;
   const cur = await ctx.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first();
   if (stake > cur.balance) throw new HttpError(`額度不足，目前可用 ${cur.balance}`, 400, 'insufficient');
   const snap = await betSnapshot(ctx.db, acc, cat);
   const t = now();
   const bal = '(SELECT balance FROM accounts WHERE id = ?)';
   const stmts = [
-    ctx.db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').bind(stake, acc.id),
+    ctx.db.prepare('UPDATE accounts SET balance = ROUND(balance - ?, 2) WHERE id = ?').bind(stake, acc.id),
     ctx.db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'bet', ?, ${bal}, ?, ?, ?)`).bind(acc.id, -stake, acc.id, acc.id, game_name + ' 下注', t),
   ];
   if (payout > 0) stmts.push(
-    ctx.db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').bind(payout, acc.id),
+    ctx.db.prepare('UPDATE accounts SET balance = ROUND(balance + ?, 2) WHERE id = ?').bind(payout, acc.id),
     ctx.db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'win', ?, ${bal}, ?, ?, ?)`).bind(acc.id, payout, acc.id, acc.id, game_name + ' 派彩', t),
   );
   stmts.push(ctx.db.prepare(`INSERT INTO bets (round_id, account_id, level, a1, a2, a3, a4, a5, s1, s2, s3, r1, r2, r3, r4, r5,
@@ -703,7 +713,11 @@ route('GET', '/report', async (ctx) => {
 
 // ============ 開遊戲／RGS 接口 ============
 // 已接上錢包的遊戲。key＝大廳 game id；rgs=true 表示遊戲用 Stake RGS 格式連線（結果由伺服器算）
-const LIVE_GAMES = { 'neon-city': { name: 'NEON CITY', cat: 'slot', rgs: true } };
+const LIVE_GAMES = {
+  'neon-city': { name: 'NEON CITY', cat: 'slot', rgs: true },
+  // ds＝DopeSlot 自家格式：遊戲頁帶 op_url，呼叫 /api/rgs/ds/*，伺服器跑同一份引擎（lib/engines）
+  'fortune-gods-vault': { name: '財神補庫', cat: 'slot', ds: 'g1' },
+};
 const RGS_MONEY = 1e6;
 const RGS_BETS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const GAME_TTL = 12 * 3600;
@@ -723,7 +737,8 @@ route('POST', '/game/launch', async (ctx) => {
   ]);
   const u = new URL(g.url);
   u.searchParams.set('sessionID', token);
-  u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
+  if (LIVE_GAMES[g.id].ds) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/ds');
+  else u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
   u.searchParams.set('lang', 'zh');
   u.searchParams.set('currency', '點');
   return json({ ok: true, url: u.toString() });
@@ -755,6 +770,7 @@ async function rgsHandle(ctx, url, p, method) {
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
     const c = { ...ctx, db, url };
     const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
+    if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg);
     if (p === '/wallet/authenticate') {
       return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: RGS_BETS.map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
     }
@@ -769,7 +785,7 @@ async function rgsHandle(ctx, url, p, method) {
       // 伺服器算結果：每局用加密亂數重新設種子
       const E = NeonEngine, u = new Uint32Array(1); crypto.getRandomValues(u); E.seed(u[0]);
       const ev = []; const r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev);
-      const payout = Math.floor(B * r.w / 100);
+      const payout = Math.round(B * r.w) / 100;
       const roundId = 'neon-' + randomHex(12);
       let after;
       try {
@@ -782,7 +798,7 @@ async function rgsHandle(ctx, url, p, method) {
       }
       await db.prepare('UPDATE game_sessions SET round_id = ?, pending_win = ? WHERE token = ?').bind(roundId, payout, gs.token).run();
       // 派彩已入帳，但先回「扣完押注」的餘額，等遊戲演完呼叫 end-round 再顯示含派彩的餘額
-      return rgsJson(req, { balance: bal(after - payout), round: { active: true, amount: Number(b.amount), mode, payoutMultiplier: r.w, state: ev, betID: roundId } });
+      return rgsJson(req, { balance: bal(Math.round((after - payout) * 100) / 100), round: { active: true, amount: Number(b.amount), mode, payoutMultiplier: r.w, state: ev, betID: roundId } });
     }
     if (p === '/wallet/end-round') {
       await db.prepare('UPDATE game_sessions SET round_id = NULL, pending_win = 0 WHERE token = ?').bind(gs.token).run();
@@ -795,4 +811,45 @@ async function rgsHandle(ctx, url, p, method) {
     console.error(e);
     return rgsErr(req, 'ERR_GEN', 'server error', 500);
   }
+}
+
+// ---- DopeSlot 自家格式（財神補庫等）：/ds/auth、/ds/play ----
+// 押注級距用 40 的倍數（40 條線），贏分到 0.01 點
+const DS_BETS = [40, 80, 120, 200, 400, 800, 1200, 2000, 4000, 8000];
+const DS_ENGINES = {
+  g1: (B, buyIdx) => {
+    const E = G1.ENGINE, BUYS = G1.BUYS, rng = cryptoRng();
+    const ver = E.VERSIONS[94];
+    const bought = buyIdx >= 0 ? BUYS[buyIdx] : null;
+    if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
+    const M = bought ? E.makeModel(null, null, bought.ps) : E.makeModel(null, null, ver);
+    const FM = bought ? E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, bought.ps) : E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, ver);
+    const round = E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null); // 購買＝保證進免費遊戲（跟遊戲頁一致）
+    return { round, cost: bought ? B * bought.x : B, win: Math.round(round.total * B / 40 * 100) / 100, mult: bought ? bought.x : 1 };
+  },
+};
+function cryptoRng() { const buf = new Uint32Array(256); let i = 256; return () => { if (i >= 256) { crypto.getRandomValues(buf); i = 0; } return buf[i++] / 4294967296; }; }
+
+async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
+  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets: DS_BETS, user: acc.username, currency: '點' });
+  if (p === '/ds/play') {
+    if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
+    const B = Number(b.bet), buy = b.buy == null ? -1 : Number(b.buy);
+    if (!DS_BETS.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
+    let r;
+    try { r = DS_ENGINES[lg.ds](B, buy); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
+    if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+    const roundId = lg.ds + '-' + randomHex(12);
+    let after;
+    try {
+      after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100 } });
+    } catch (e) {
+      if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+      if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
+      if (String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+      throw e;
+    }
+    return rgsJson(req, { ok: true, round: r.round, win: r.win, cost: r.cost, balance: after, id: roundId });
+  }
+  return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
 }

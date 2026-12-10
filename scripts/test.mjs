@@ -139,7 +139,7 @@ r = await mb('/report?parent=' + shId);
 ok(!r.ok, '看不到上線的報表', r);
 
 // NEON CITY（RGS 接口，伺服器算結果）
-r = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+r = await ag('/game/launch', { game_id: 'night-market-tycoon' });
 ok(!r.ok && r.code === 'not_live', '還沒接的遊戲不能開', r);
 r = await ge('/game/launch', { game_id: 'neon-city' });
 ok(!r.ok, '總代不能開遊戲', r);
@@ -163,6 +163,28 @@ g = await rgs('/wallet/authenticate', { sessionID: 'nope' });
 ok(g.j.error === 'ERR_IS', '假 token 回 ERR_IS', g.j);
 const nbl = await ag('/bets');
 ok(nbl.items.some((x) => x.game_name === 'NEON CITY'), 'NEON CITY 進注單');
+
+// 財神補庫（DopeSlot 自家格式，伺服器跑同一份引擎）
+r = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+ok(r.ok && /op_url=/.test(r.url), '開財神補庫拿到 op_url', r);
+const sid2 = new URL(r.url).searchParams.get('sessionID');
+const ds = async (p, body) => { const x = await fetch(BASE + '/api/rgs/ds' + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://dopeslot.net' }, body: JSON.stringify({ sessionID: sid2, ...body }) }); return x.json(); };
+let d1 = await ds('/auth', {});
+ok(d1.ok && d1.bets.includes(40) && d1.balance === (await ag('/me')).account.balance, 'ds auth', d1);
+const g1b0 = d1.balance; let g1paid = 0, g1n = 0;
+for (let i = 0; i < 15; i++) { const z = await ds('/play', { bet: 40 }); if (z.ok) { g1paid += z.win; g1n++; ok(Array.isArray(z.round.steps), 'ds play 回 steps'); } }
+const g1bal = (await ag('/me')).account.balance;
+ok(g1n === 15 && Math.abs(g1bal - (g1b0 - 600 + g1paid)) < 0.001, '財神補庫 15 轉額度正確（含小數）', { g1bal, g1b0, g1paid });
+d1 = await ds('/play', { bet: 40, buy: 0 });
+ok(d1.ok && d1.cost === 4000 && d1.round.steps.some((x) => x.type === 'free'), '購買財神補庫（免費遊戲）', { c: d1.cost });
+d1 = await ds('/play', { bet: 41 });
+ok(d1.error === 'ERR_VAL', '不在級距擋下', d1);
+d1 = await ds('/play', { bet: 8000, buy: 2 });
+ok(d1.error === 'ERR_IPB', '購買額度不夠', d1);
+// 小數額度可以收回乾淨
+const agNow = (await ge('/account/' + agId)).account.balance;
+r = await ge('/account/' + agId + '/credit', { amount: -(agNow % 1 || 0.5) });
+ok(r.ok, '收回小數額度', r);
 
 // 凍結整條線
 r = await bossOk('/account/' + shId + '/status', { status: 'frozen' });
