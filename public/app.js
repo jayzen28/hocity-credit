@@ -387,7 +387,7 @@ function renderLobby(d) {
 }
 
 function lobbyHtml(d) {
-  const line = d.line;
+  const line = d.line; S.lobbyLine = line;
   return `
     <div class="card stats">
       <div class="stat"><div class="k">可用額度</div><div class="v num" id="lobbyBal">${fmt(d.account.balance)}</div><div class="hint">${money(d.account.balance, line)}</div></div>
@@ -408,31 +408,29 @@ function lobbyHtml(d) {
     }).join('')}`;
 }
 function bindLobby(root) {
-  root.querySelectorAll('[data-game]').forEach((b) => b.onclick = async () => {
+  // 進遊戲：開新分頁（/play 是自家網域的遊戲頁，憑證不會出現在網址列）。同一款再點一次會回到同一個分頁。
+  root.querySelectorAll('[data-game]').forEach((b) => b.onclick = () => {
     if (S.preview) return toast('預覽模式不能進遊戲', true);
     if (b.classList.contains('soon')) return toast('這款還在接錢包，先玩 NEON CITY 或測試老虎機');
-    try { const d = await api('/game/launch', { game_id: b.dataset.game }); openGame(d.url, b.querySelector('.gname')?.textContent || ''); } catch (e) { toast(e.message, true); }
+    const url = '/play?g=' + encodeURIComponent(b.dataset.game);
+    const w = window.open(url, 'hcgame-' + b.dataset.game);
+    if (w) { try { w.focus(); } catch {} } else location.href = url + '&s=1'; // 瀏覽器擋新分頁時，改在原頁開
   });
   root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
 }
-
-// 進遊戲：上面一條固定列（回大廳、注單、額度），下面整片是遊戲
-function openGame(url, name) {
-  const ov = document.createElement('div');
-  ov.className = 'gameov';
-  ov.innerHTML = `<div class="gbar"><button class="btn sm" data-gx>‹ 回大廳</button><b>${esc(name)}</b><span class="sp"></span>
-    <button class="btn ghost sm" data-gb>我的注單</button></div><iframe src="${esc(url)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
-  document.body.appendChild(ov); document.body.classList.add('ingame');
-  const close = async (toBets) => {
-    window.removeEventListener('message', onMsg); ov.remove(); document.body.classList.remove('ingame');
+// 從遊戲分頁切回來時，把額度更新成最新的
+let lastSync = 0;
+async function syncBalance() {
+  if (document.visibilityState !== 'visible' || !S.me || S.preview || Date.now() - lastSync < 1500) return;
+  lastSync = Date.now();
+  try {
     await refreshMe();
-    if (toBets) goReport('bets', { account: null, user: '', from: today(), to: today() }); else render();
-  };
-  const onMsg = (e) => { if (e.data === 'dopeslot-close') close(false); };
-  window.addEventListener('message', onMsg);
-  ov.querySelector('[data-gx]').onclick = () => close(false);
-  ov.querySelector('[data-gb]').onclick = () => close(true);
+    const lb = document.getElementById('lobbyBal'), bal = S.me.account.balance;
+    if (lb) { lb.textContent = fmt(bal); if (lb.nextElementSibling) lb.nextElementSibling.innerHTML = money(bal, S.lobbyLine); }
+  } catch {}
 }
+document.addEventListener('visibilitychange', syncBalance);
+window.addEventListener('focus', syncBalance);
 
 // 測試老虎機（結果由伺服器算）
 function openDemoSlot() {

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0708">
+<title>遊戲 · 豪彩城</title>
+<link rel="stylesheet" href="/play.css?v=1">
+</head>
+<body>
+<header class="pbar">
+  <a class="pback hidden" id="back" href="/">‹ 大廳</a>
+  <b id="gname">載入中…</b>
+  <span class="sp"></span>
+  <button class="pbtn" id="betsBtn" disabled>注單</button>
+</header>
+<main class="stage">
+  <iframe id="gf" title="遊戲" allow="autoplay; fullscreen" allowfullscreen></iframe>
+  <div class="cover" id="cover"><div class="cbox"><div id="cmsg">載入中…</div><div class="cacts" id="cacts"></div></div></div>
+  <aside class="panel hidden" id="panel" aria-label="我的注單">
+    <div class="phead"><b>我的注單</b><span class="sp"></span><button class="pbtn" id="pclose">✕ 關閉</button></div>
+    <div class="pfilt">
+      <div class="seg" id="segGame"><button data-v="this" class="on">這款遊戲</button><button data-v="all">全部遊戲</button></div>
+      <div class="seg" id="segDay"><button data-v="0" class="on">今天</button><button data-v="1">昨天</button><button data-v="7">近 7 天</button></div>
+    </div>
+    <div class="pstats" id="pstats"></div>
+    <div class="plist" id="plist"></div>
+  </aside>
+</main>
+<script src="/play.js?v=1" type="module"></script>
+</body>
+</html>

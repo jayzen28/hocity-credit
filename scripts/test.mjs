@@ -193,6 +193,28 @@ r = await mb('/me');
 ok(!r.ok && r.code === 'locked', '股東凍結後線下會員不能用', r);
 await bossOk('/account/' + shId + '/status', { status: 'active' });
 
+// 開新分頁：同一款遊戲再開一次，舊憑證作廢；不同遊戲可以同時開；遊戲內注單只列自己、可只看一款
+const L1 = await ag('/game/launch', { game_id: 'neon-city' });
+const L2 = await ag('/game/launch', { game_id: 'neon-city' });
+ok(L1.ok && L2.ok && L1.token && L2.token && L1.token !== L2.token && L2.name === 'NEON CITY', '同款遊戲開兩次拿到兩個憑證', L2);
+let al = await ag('/game/alive', { token: L1.token });
+ok(al.ok && al.alive === false, '同款遊戲重開後，舊視窗失效', al);
+al = await ag('/game/alive', { token: L2.token });
+ok(al.ok && al.alive === true, '新視窗有效', al);
+g = await rgs('/wallet/authenticate', { sessionID: L1.token });
+ok(g.status === 400 && g.j.error === 'ERR_IS', '舊視窗的憑證不能再下注', g.j);
+const L3 = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+al = await ag('/game/alive', { token: L2.token });
+ok(L3.ok && al.alive === true, '開另一款遊戲不影響原本那款', al);
+al = await ge('/game/alive', { token: L2.token });
+ok(al.ok && al.alive === false, '別人拿我的憑證問，回無效', al);
+let myb = await ag('/bets?mine=1&game=neon-city');
+ok(myb.ok && myb.items.length > 0 && myb.items.every((x) => x.game_id === 'neon-city' && x.username === agMe.account.username), '遊戲內注單：只列自己在這款遊戲的注單', myb.summary);
+const mbAll = await ag('/bets?mine=1');
+ok(mbAll.ok && mbAll.summary.n > myb.summary.n && mbAll.items.every((x) => x.username === agMe.account.username), '遊戲內注單：全部遊戲只列自己的', mbAll.summary);
+myb = await ag('/bets?mine=1&game=super-777');
+ok(myb.ok && myb.summary.n === 0, '沒玩過的遊戲注單是空的', myb.summary);
+
 // 下線列表、紀錄
 const dl = await bossOk('/downline?parent=' + geId);
 ok(dl.ok && dl.items.length === 1 && dl.crumbs.length === 3, '往下點下線與麵包屑', dl.crumbs);

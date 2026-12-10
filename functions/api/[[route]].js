@@ -664,10 +664,14 @@ route('GET', '/bets', async (ctx) => {
   const args = [...c.args, start, end];
   const u = (sp.get('user') || '').trim();
   if (u) { where += ' AND p.username = ?'; args.push(u); }
+  // mine=1 只看自己下的注（遊戲內注單面板用）；game＝只看某一款遊戲
+  if (sp.get('mine') === '1') { where += ' AND b.account_id = ?'; args.push(me.id); }
+  const gid = (sp.get('game') || '').trim();
+  if (gid) { where += ' AND b.game_id = ?'; args.push(gid); }
   const page = Math.max(1, Number(sp.get('page') || 1) | 0), size = 50;
   const sum = await ctx.db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(b.stake),0) stake, COALESCE(SUM(b.payout),0) payout
     FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where}`).bind(...args).first();
-  const rows = (await ctx.db.prepare(`SELECT b.id, b.round_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at, p.username, p.level
+  const rows = (await ctx.db.prepare(`SELECT b.id, b.round_id, b.game_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at, p.username, p.level
     FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where} ORDER BY b.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
   return json({ ok: true, account: publicAccount(acc), from, to, page, size, summary: sum, items: rows.map((r) => ({ ...r, level_name: LEVELS[r.level] })) });
 });
@@ -733,8 +737,9 @@ route('POST', '/game/launch', async (ctx) => {
   if (!g) throw new HttpError('找不到這款遊戲', 404);
   if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
   const token = randomHex(24), t = now();
+  // 同一款遊戲再開一次：舊視窗的憑證作廢（免費遊戲、續玩進度一款只能有一份）。不同遊戲可以同時開。
   await ctx.db.batch([
-    ctx.db.prepare('DELETE FROM game_sessions WHERE expires_at < ?').bind(t),
+    ctx.db.prepare('DELETE FROM game_sessions WHERE expires_at < ? OR (account_id = ? AND game_id = ?)').bind(t, me.id, g.id),
     ctx.db.prepare('INSERT INTO game_sessions (token, account_id, game_id, created_at, expires_at) VALUES (?,?,?,?,?)').bind(token, me.id, g.id, t, t + GAME_TTL),
   ]);
   const u = new URL(g.url);
@@ -743,7 +748,15 @@ route('POST', '/game/launch', async (ctx) => {
   else u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
   u.searchParams.set('lang', 'zh');
   u.searchParams.set('currency', '點');
-  return json({ ok: true, url: u.toString() });
+  return json({ ok: true, url: u.toString(), token, game_id: g.id, name: LIVE_GAMES[g.id].name });
+});
+
+// 遊戲分頁問「我這個視窗還有效嗎」：同款遊戲在別處重開、帳號被凍結、憑證過期都會回 alive:false
+route('POST', '/game/alive', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const b = await readJson(ctx.request);
+  const gs = await ctx.db.prepare('SELECT account_id, expires_at FROM game_sessions WHERE token = ?').bind(String(b.token || '')).first();
+  return json({ ok: true, alive: !!gs && gs.account_id === me.id && gs.expires_at > now(), balance: me.balance });
 });
 
 const RGS_ALLOW = ['https://dopeslot.net', 'https://www.dopeslot.net'];
@@ -763,11 +776,11 @@ async function rgsHandle(ctx, url, p, method) {
     if (method !== 'POST') return rgsErr(req, 'ERR_VAL', 'POST only', 405);
     const b = await readJson(req);
     const gs = await db.prepare('SELECT * FROM game_sessions WHERE token = ?').bind(String(b.sessionID || '')).first();
-    if (!gs || gs.expires_at < now()) return rgsErr(req, 'ERR_IS', 'session expired', 400);
+    if (!gs || gs.expires_at < now()) return rgsErr(req, 'ERR_IS', '此遊戲已在其他視窗開啟，或登入已過期，請從大廳重新進入', 400);
     const acc = await getAccount(db, gs.account_id);
-    if (!acc) return rgsErr(req, 'ERR_IS', 'session expired', 400);
+    if (!acc) return rgsErr(req, 'ERR_IS', '此遊戲已在其他視窗開啟，或登入已過期，請從大廳重新進入', 400);
     const eff = await effectiveStatus(db, acc);
-    if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', 'account locked', 400);
+    if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', '帳號已停用，請聯絡上線', 400);
     const lg = LIVE_GAMES[gs.game_id];
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
     const c = { ...ctx, db, url };

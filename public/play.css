@@ -1,0 +1,46 @@
+/* 遊戲分頁：上面一條細列（遊戲名、注單），下面整片是遊戲；注單面板蓋在遊戲上，遊戲不關 */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: #000; color: #f3e9dc; font: 14px/1.5 system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; overflow: hidden; }
+body { display: flex; flex-direction: column; height: 100dvh; }
+.hidden { display: none !important; }
+.sp { flex: 1; }
+.num { font-variant-numeric: tabular-nums; }
+.pbar { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 4px 10px; padding-top: calc(4px + env(safe-area-inset-top)); padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)); background: #0b0708; border-bottom: 1px solid #3a2a20; }
+.pbar b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pback { color: #e8c27a; text-decoration: none; font-size: 13px; white-space: nowrap; }
+.pbtn { appearance: none; border: 1px solid #5a4330; background: #1a1210; color: #f3e9dc; border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.pbtn:disabled { opacity: .4; cursor: default; }
+.pbtn.gold { background: #c9a04a; border-color: #c9a04a; color: #1a1210; font-weight: 600; }
+.stage { position: relative; flex: 1; min-height: 0; }
+.stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.cover { position: absolute; inset: 0; z-index: 5; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+.cbox { max-width: 360px; font-size: 16px; }
+.cacts { margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.cacts .pbtn { padding: 9px 18px; font-size: 15px; text-decoration: none; }
+.panel { position: absolute; z-index: 4; top: 0; right: 0; bottom: 0; width: min(440px, 100%); background: #120c0b; border-left: 1px solid #3a2a20; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(0,0,0,.5); padding-bottom: env(safe-area-inset-bottom); }
+.phead { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid #3a2a20; }
+.phead b { font-size: 16px; }
+.pfilt { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px 0; }
+.seg { display: inline-flex; border: 1px solid #5a4330; border-radius: 8px; overflow: hidden; }
+.seg button { appearance: none; border: 0; background: transparent; color: #cbb9a4; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.seg button.on { background: #c9a04a; color: #1a1210; font-weight: 600; }
+.pstats { display: flex; gap: 8px; padding: 10px 12px; }
+.pstats .st { flex: 1; background: #1a1210; border: 1px solid #2c201a; border-radius: 10px; padding: 8px 10px; }
+.pstats .k { font-size: 12px; color: #a8957f; }
+.pstats .v { font-size: 16px; font-weight: 600; }
+.plist { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 12px 12px; }
+.bet { border-bottom: 1px solid #2c201a; padding: 10px 2px; cursor: pointer; }
+.bet .r1 { display: flex; align-items: baseline; gap: 8px; }
+.bet .t { color: #a8957f; font-size: 12px; white-space: nowrap; }
+.bet .g { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bet .wl { margin-left: auto; font-weight: 700; white-space: nowrap; }
+.bet .r2 { color: #cbb9a4; font-size: 13px; margin-top: 2px; }
+.bet .more { display: none; margin-top: 8px; background: #1a1210; border: 1px solid #2c201a; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.bet.open .more { display: block; }
+.bet .more div { display: flex; gap: 10px; padding: 2px 0; }
+.bet .more span:first-child { color: #a8957f; min-width: 64px; }
+.bet .more span:last-child { word-break: break-all; }
+.win { color: #5fd38a; } .lose { color: #ff7b6b; } .even { color: #cbb9a4; }
+.pmsg { text-align: center; color: #a8957f; padding: 28px 0; }
+.pmore { display: block; margin: 12px auto 0; }
+@media (max-width: 600px) { .panel { width: 100%; border-left: 0; } }
