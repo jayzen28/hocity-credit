@@ -441,7 +441,33 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   }
   ok((await ge('/game-pool')).code === 'forbidden', '水庫水位只有大股東看得到');
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 20, '大廳有 20 款可以玩');
+// 賭場桌遊 5 款（百家樂、免佣百家樂、龍虎、輪盤、魚蝦蟹）：一局押的每一門一次送上來，伺服器開牌、派彩
+{
+  await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測賭場桌遊' });
+  const bal = async () => (await ge('/account/' + agId)).account.balance;
+  const CASES = [
+    ['baccarat', '百家樂', 99, { P: 100, T: 10, PP: 10 }, (o) => o.p.length >= 2 && o.b.length >= 2 && 'PBT'.includes(o.win), { P: 100, B: 100 }],
+    ['no-commission-baccarat', '免佣百家樂', 99, { B: 100, S6: 10 }, (o) => o.p.length >= 2 && 'PBT'.includes(o.win), { P: 10, B: 10 }],
+    ['dragon-tiger', '龍虎', 96, { D: 100, T: 10 }, (o) => o.d && o.t && 'DGT'.includes(o.win), { D: 10, G: 10 }],
+    ['roulette', '輪盤', 94, { n7: 10, 's1-2': 20, q1: 30, red: 100, d1: 50 }, (o) => typeof o.s === 'string', { n7: 501 }],
+    ['fish-prawn-crab', '魚蝦蟹', 92, { fish: 100, any: 10, '+fish+prawn': 20 }, (o) => o.d.length === 3, { tiger: 10 }],
+  ];
+  for (const [gid, name, tier, bets, shape, badBets] of CASES) {
+    const L = await ag('/game/launch', { game_id: gid });
+    const au = await rgs('/tb/auth', { sessionID: L.token });
+    const stake = Object.values(bets).reduce((a, x) => a + x, 0), b0 = await bal();
+    const z = await rgs('/tb/play', { sessionID: L.token, bets, rid: 'r' + gid + Date.now() });
+    const b1 = await bal(), sum = z.j.ok ? Object.values(z.j.pays).reduce((a, x) => a + x, 0) : NaN;
+    ok(L.ok && /op_url=.*rgs%2Ftb/.test(L.url) && au.j.ok && au.j.tier === tier && au.j.chips.join() === '10,50,100,500,1000' && au.j.max_box === 1000 && au.j.max_in === 500 && au.j.max_round === 10000 && z.j.ok && z.j.stake === stake && shape(z.j.o) && Math.abs(sum - z.j.win) < 0.001 && Math.abs(b1 - (b0 - stake + z.j.win)) < 0.001 && z.j.balance === b1, name + `：可以進遊戲，一局押 ${stake} 點伺服器開牌，額度＝扣注金＋每一門的派彩`, { L, au: au.j, z: z.j, b0, b1 });
+    const bad = await rgs('/tb/play', { sessionID: L.token, bets: badBets }), empty = await rgs('/tb/play', { sessionID: L.token, bets: {} }), over = await rgs('/tb/play', { sessionID: L.token, bets: { [Object.keys(bets)[0]]: 1001 } });
+    const d2 = await rgs('/tb/play', { sessionID: L.token, bets, rid: 'same-' + gid }), d3 = await rgs('/tb/play', { sessionID: L.token, bets, rid: 'same-' + gid });
+    ok(bad.j.error === 'ERR_VAL' && empty.j.error === 'ERR_VAL' && over.j.error === 'ERR_VAL' && d2.j.ok && d3.j.ok && d2.j.id === d3.j.id && Math.abs((await bal()) - d2.j.balance) < 0.001, name + '：兩邊都押／超過上限／沒有的下注區／空單都拒絕；同一局重送不會押第二次', { bad: bad.j, empty: empty.j, over: over.j, d2: d2.j.error, d3: d3.j.error });
+    const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+    const bd = (await ag('/bet/' + last[last.length - 1].id)).bet;
+    ok(last.length === 2 && bd.bet_no && bd.stake === stake && bd.detail.tb && bd.detail.n === Object.keys(bets).length && bd.result.o && bd.result.pays && bd.game_name === name, name + '：一局一張注單，裡面有每一門押多少、開牌結果、派彩', { n: last.length, bd });
+  }
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 25, '大廳有 25 款可以玩');
 
 
 // 遊戲開關（維護）
@@ -449,7 +475,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 20, '大廳有 20
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 22 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋20 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 27 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋25 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });

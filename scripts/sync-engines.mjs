@@ -146,3 +146,12 @@ for (const dir of ['g5', 'g6', 'g7', 'g8', 'jackenpoy', 'instant4d', 'crossword'
   fs.writeFileSync('lib/engines/lt_vnlottery.js', out);
   console.log('lt_vnlottery', out.length);
 }
+
+// 賭場桌遊（百家樂、免佣百家樂、龍虎、輪盤、魚蝦蟹）：規則檔本來就是純函式，整份照抄
+{
+  const src = fs.readFileSync(`${root}/casino/logic.js`, 'utf8');
+  if (!/export const BAC = /.test(src) || !/export const tierOf = /.test(src)) throw new Error('casino/logic.js: 寫法變了');
+  const out = `// 由 dopeslot/casino/logic.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/tb_logic.js', out);
+  console.log('tb_logic', out.length);
+}

@@ -25,6 +25,7 @@ export function modeName(x) {
   if (d.reels) return '測試老虎機';
   if (d.tickets) return `彩票 ${d.tickets} 張`;
   if (d.lt) return (LT_UNIT[d.lt] || ((n) => `${n} 期`))(d.n || 1);
+  if (d.tb) return `押 ${d.n || 1} 門`;
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -35,6 +36,7 @@ export function summary(x) {
   if (d.reels) return d.reels.join(' ');
   if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
   if (d.lt) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
+  if (d.tb) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
 
@@ -312,6 +314,45 @@ function vnSteps(r) {
 }
 const LT_STEPS = { bingo: bingoSteps, superlotto: superlottoSteps, vnlottery: vnSteps };
 
+// ---- 賭場桌遊（百家樂、免佣百家樂、龍虎、輪盤、魚蝦蟹）：開牌結果＋每一門押多少、派多少 ----
+const TB_RANK = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'], TB_SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
+const tbCard = (c) => `<b${c.s === 'H' || c.s === 'D' ? ' style="color:#ff7b6b"' : ''}>${TB_SUIT[c.s] || ''}${TB_RANK[c.r] || '?'}</b>`;
+const BAC_NAME = { P: '閒', B: '莊', T: '和', AP: '任意一對', PFP: '完美對子', PP: '閒對', BP: '莊對', S6: 'Super 6', BIG: '大', SMALL: '小' };
+const FPC_NAME = { fish: '魚', prawn: '蝦', crab: '蟹', rooster: '雞', gourd: '葫蘆', coin: '金錢' }, FPC_ORD = ['fish', 'prawn', 'crab', 'rooster', 'gourd', 'coin'];
+const ROU_NAME = { red: '紅', black: '黑', odd: '單', even: '雙', low: '小 1–18', high: '大 19–36', d1: '第一打（1–12）', d2: '第二打（13–24）', d3: '第三打（25–36）', c1: '第一列', c2: '第二列', c3: '第三列' };
+const ROU_RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+const rouNums = (k) => { const n = +k.slice(1); return k[0] === 's' ? k.slice(1).split('-').map(Number) : k[0] === 't' ? [n, n + 1, n + 2] : [n, n + 1, n + 3, n + 4]; };
+const bacOut = (o) => {
+  const w = { P: '閒贏', B: '莊贏', T: '和局' }[o.win], tags = [];
+  if (o.pp) tags.push('閒對'); if (o.bp) tags.push('莊對'); if (o.perf) tags.push('完美對子'); tags.push(o.p.length + o.b.length > 4 ? `大（共 ${o.p.length + o.b.length} 張）` : '小（共 4 張）');
+  return [`閒：${o.p.map(tbCard).join(' ')}　＝ <b>${o.pt}</b> 點`, `莊：${o.b.map(tbCard).join(' ')}　＝ <b>${o.bt}</b> 點`, `結果：<b>${w}</b>　${tags.join('、')}`];
+};
+const TB_OUT = {
+  baccarat: bacOut, bacnc: bacOut,
+  dragontiger: (o) => [`龍：${tbCard(o.d)}　虎：${tbCard(o.t)}`, `結果：<b>${{ D: '龍贏', G: '虎贏', T: '和局' }[o.win]}</b>（A 最小、K 最大，只比點數）`],
+  roulette: (o) => [`開出：<b>${esc(o.s)}</b>　${o.s === '0' || o.s === '00' ? '綠' : ROU_RED.has(+o.s) ? '紅' : '黑'}`],
+  fpc: (o) => [`三顆骰：<b>${o.d.map((i) => FPC_NAME[FPC_ORD[i]]).join('、')}</b>${o.triple ? '（全圍）' : ''}`],
+};
+const TB_KEY = {
+  baccarat: (k) => BAC_NAME[k] || k, bacnc: (k) => BAC_NAME[k] || k,
+  dragontiger: (k) => ({ D: '龍', G: '虎', T: '和' }[k] || k),
+  roulette: (k) => (k[0] === 'n' ? `號碼 ${k.slice(1)}` : 'stq'.includes(k[0]) ? `${{ s: '分注', t: '街注', q: '角注' }[k[0]]} ${rouNums(k).join('/')}` : ROU_NAME[k] || k),
+  fpc: (k) => (k === 'any' ? '全圍' : k[0] === '+' ? k.slice(1).split('+').map((x) => FPC_NAME[x] || x).join('＋') : FPC_NAME[k] || k),
+};
+function tbSteps(r) {
+  const out = ['<div class="bstep hd">開牌結果</div>'], bets = r.bets || {}, pays = r.pays || {};
+  for (const l of TB_OUT[r.tb](r.o || {})) out.push(`<div class="bstep">${l}</div>`);
+  out.push('<div class="bstep hd">這一局押的</div>');
+  let st = 0, pay = 0;
+  for (const k of Object.keys(bets)) {
+    const s = bets[k], p = pays[k] || 0; st += s; pay += p;
+    const res = p > s ? `<b class="win">贏，派 ${fmt(p)}（含本金）</b>` : p === s ? '和局，退回本金' : p > 0 ? `和局，退回 ${fmt(p)}` : '<span class="muted">輸</span>';
+    out.push(`<div class="bstep">${esc(TB_KEY[r.tb](k))}　押 ${fmt(s)}　${res}</div>`);
+  }
+  out.push(`<div class="bstep fin">共押 ${fmt(st)} 點，派彩 <b>${fmt(pay)}</b> 點</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -320,6 +361,7 @@ export function detailHtml(b) {
   try {
     if (r.tickets) steps = scSteps(r);
     else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
+    else if (r.tb && TB_OUT[r.tb]) steps = tbSteps(r);
     else if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
     else if (r.round && DS_STEPS[b.game_id]) steps = DS_STEPS[b.game_id](r.round, d.bet || b.stake);
     else if (r.round && r.round.steps) steps = g1Steps(r.round, d.bet || b.stake);
