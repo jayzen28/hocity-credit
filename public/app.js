@@ -226,7 +226,7 @@ async function openAccount(id) {
       <div class="row"><div><label>暱稱</label><input name="nickname" value="${esc(a.nickname)}"></div>
       ${a.has_share ? `<div><label>占成 %（最高 ${caps.share}）</label><input name="share_pct" inputmode="decimal" value="${a.share_pct}"></div>` : ''}</div>
       ${isSh ? shareholderFields(line, false) : ''}
-      <label>退水 %（每類不能超過上線的）</label>
+      <label>退水 %（依遊戲大廳分類套用，每類不能超過上線的）</label>
       <div class="grid3">${cats.map((c) => `<div><label>${c.name}（≤${caps.rates[c.id]}）</label><input name="r_${c.id}" inputmode="decimal" value="${d.rates[c.id]}"></div>`).join('')}</div>
       <label>備註</label><input name="note" value="${esc(a.note)}">
       <button class="btn block">儲存設定</button>
@@ -326,7 +326,7 @@ async function viewNew() {
       <label>給額度（點）</label><input name="credit" inputmode="numeric" value="0"><div class="hint">${esc(p.username)} 目前可分配 ${fmt(p.balance)} 點</div>
       ${lv === 1 ? shareholderFields(null, true) : ''}
       ${childHasShare ? `<label>占成 %（最高 ${caps.share}）</label><input name="share_pct" inputmode="decimal" value="0"><div class="hint">填的是「累計占成」：上線實拿 = ${caps.share}% − 這裡填的</div>` : ''}
-      <label>退水 %（每類不能超過上線的）</label>
+      <label>退水 %（依遊戲大廳分類套用，每類不能超過上線的）</label>
       <div class="grid3">${cats.map((c) => `<div><label>${c.name}（≤${caps.rates[c.id]}）</label><input name="r_${c.id}" inputmode="decimal" value="0"></div>`).join('')}</div>
       <label>備註</label><input name="note">
       <button class="btn block">建立帳號</button>

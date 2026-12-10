@@ -15,7 +15,7 @@ function client() {
   };
 }
 function ok(cond, name, extra) { if (cond) pass++; else { failN++; console.log('✗', name, extra ? JSON.stringify(extra) : ''); } }
-const rates = (v) => ({ slot: v, live: v, table: v, fish: v, lottery: v, sport: v });
+const rates = (v) => ({ slot: v, scratch: v, casino: v, race: v, mini: v });
 const sfx = Date.now().toString(36).slice(-4);
 const code = Math.random().toString(36).slice(2, 4).replace(/[^a-z0-9]/g, 'z').padEnd(2, 'q');
 
