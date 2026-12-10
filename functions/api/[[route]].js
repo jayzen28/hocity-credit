@@ -86,7 +86,7 @@ async function checkCountry(db, acc, request) {
   const c = clientCountry(request);
   if (!c) return; // 本機開發沒有國家資訊
   const allow = info.ip_countries.split(',').map((x) => x.trim()).filter(Boolean);
-  if (allow.length && !allow.includes(c)) throw new HttpError(`此帳號不開放從目前所在地區（${c}）登入`, 403, 'country_blocked');
+  if (allow.length && !allow.includes(c)) throw new HttpError(`此帳號不開放從目前所在地區（${c}）登入或下注`, 403, 'country_blocked');
 }
 
 async function ratesOf(db, id) {
@@ -784,6 +784,9 @@ const RGS_MONEY = 1e6;
 const SLOT_BETS = [1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30, 50, 100, 200, 300, 500, 1000];
 const RGS_BETS = SLOT_BETS;
 const GAME_TTL = 12 * 3600;
+const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效，要從大廳重新進入
+const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
+const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
 const ENGINE_VER = { neon: 'neon-2026-12-10', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
@@ -817,9 +820,11 @@ route('POST', '/game/launch', async (ctx) => {
   if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
   const token = randomHex(24), t = now();
   // 同一款遊戲再開一次：舊視窗的憑證作廢（免費遊戲、續玩進度一款只能有一份）。不同遊戲可以同時開。
+  // 上一個視窗有一局已結算但動畫還沒播完（斷線、關視窗）：帶到新憑證，進遊戲先把那一局播完
+  const old = await ctx.db.prepare('SELECT round_id, pending_win FROM game_sessions WHERE account_id = ? AND game_id = ? AND round_id IS NOT NULL ORDER BY created_at DESC LIMIT 1').bind(me.id, g.id).first();
   await ctx.db.batch([
     ctx.db.prepare('DELETE FROM game_sessions WHERE expires_at < ? OR (account_id = ? AND game_id = ?)').bind(t, me.id, g.id),
-    ctx.db.prepare('INSERT INTO game_sessions (token, account_id, game_id, created_at, expires_at) VALUES (?,?,?,?,?)').bind(token, me.id, g.id, t, t + GAME_TTL),
+    ctx.db.prepare('INSERT INTO game_sessions (token, account_id, game_id, round_id, pending_win, created_at, expires_at, last_at) VALUES (?,?,?,?,?,?,?,?)').bind(token, me.id, g.id, old ? old.round_id : null, old ? old.pending_win : 0, t, t + GAME_TTL, t),
   ]);
   const u = new URL(g.url);
   u.searchParams.set('sessionID', token);
@@ -834,8 +839,8 @@ route('POST', '/game/launch', async (ctx) => {
 route('POST', '/game/alive', async (ctx) => {
   const me = await requireLogin(ctx);
   const b = await readJson(ctx.request);
-  const gs = await ctx.db.prepare('SELECT account_id, expires_at FROM game_sessions WHERE token = ?').bind(String(b.token || '')).first();
-  return json({ ok: true, alive: !!gs && gs.account_id === me.id && gs.expires_at > now(), balance: me.balance });
+  const gs = await ctx.db.prepare('SELECT account_id, expires_at, created_at, last_at FROM game_sessions WHERE token = ?').bind(String(b.token || '')).first();
+  return json({ ok: true, alive: !!gs && gs.account_id === me.id && gs.expires_at > now() && !gsIdle(gs, now()), balance: me.balance });
 });
 
 const RGS_ALLOW = ['https://dopeslot.net', 'https://www.dopeslot.net'];
@@ -864,17 +869,28 @@ async function rgsHandle(ctx, url, p, method) {
     const b = await readJson(req);
     const gs = await db.prepare('SELECT * FROM game_sessions WHERE token = ?').bind(String(b.sessionID || '')).first();
     if (!gs || gs.expires_at < now()) return rgsErr(req, 'ERR_IS', '此遊戲已在其他視窗開啟，或登入已過期，請從大廳重新進入', 400);
+    if (gsIdle(gs, now())) return rgsErr(req, 'ERR_IS', '遊戲太久沒有動作，請從大廳重新進入', 400);
     const acc = await getAccount(db, gs.account_id);
     if (!acc) return rgsErr(req, 'ERR_IS', '此遊戲已在其他視窗開啟，或登入已過期，請從大廳重新進入', 400);
     const eff = await effectiveStatus(db, acc);
     if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', '帳號已停用，請聯絡上線', 400);
     const lg = LIVE_GAMES[gs.game_id];
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
+    // 股東有綁定國家 IP：不只登入，每次進遊戲、每一注都檢查
+    try { await checkCountry(db, acc, req); } catch (e) { if (e instanceof HttpError) return rgsErr(req, 'ERR_LOC', e.message, 403); throw e; }
+    const isPlay = p === '/wallet/play' || p === '/ds/play';
+    if (!isPlay && now() - (gs.last_at || gs.created_at) >= 60) await db.prepare('UPDATE game_sessions SET last_at = ? WHERE token = ?').bind(now(), gs.token).run(); // 有動作就延長（下注時在 playGate 一起寫）
     const c = { ...ctx, db, url };
     const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
     if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg);
     if (p === '/wallet/authenticate') {
-      return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: allowedBets(RGS_BETS).map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
+      const out = { balance: bal(Math.round((acc.balance - (gs.round_id ? gs.pending_win || 0 : 0)) * 100) / 100), config: { betLevels: allowedBets(RGS_BETS).map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } };
+      if (gs.round_id) { // 上一局已結算但還沒播完（斷線、關視窗）：把那一局交給遊戲重播，播完遊戲會呼叫 end-round
+        const row = await db.prepare('SELECT detail, result FROM bets WHERE round_id = ? AND account_id = ?').bind(gs.round_id, acc.id).first();
+        let det = {}, res = null; try { det = JSON.parse(row.detail || '{}'); res = JSON.parse(row.result || 'null'); } catch {}
+        if (res && res.events) out.round = { active: true, amount: Math.round((det.bet || 0) * RGS_MONEY), mode: det.mode || 'base', payoutMultiplier: Math.round((det.mult || 0) * 100), state: res.events, betID: gs.round_id };
+      }
+      return rgsJson(req, out);
     }
     if (p === '/wallet/play') {
       if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
@@ -885,6 +901,7 @@ async function rgsHandle(ctx, url, p, method) {
       const stake = B * x;
       if (x > 1 && stake > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400); // 超過購買上限
       if (stake > acc.balance) return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
+      if (!(await playGate(c, gs, null))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
       // 伺服器算結果：每局用加密亂數重新設種子。結果超過單局派彩上限就作廢重開（最多 200 次，實際上一兩次就會過）
       const E = NeonEngine, u = new Uint32Array(1), cap = maxPayout(ctx.env);
       let ev, r, payout, redrawn = -1;
@@ -920,6 +937,12 @@ async function rgsHandle(ctx, url, p, method) {
   }
 }
 
+// 下注閘門：同一個遊戲視窗兩注之間至少隔 betGapMs，同時送來的兩個請求只會過一個。順便記下這一轉的重送號碼
+async function playGate(c, gs, rid) {
+  const ms = Date.now(), r = await c.db.prepare('UPDATE game_sessions SET last_play_ms = ?, last_at = ?, last_rid = ?, last_resp = NULL WHERE token = ? AND (last_play_ms IS NULL OR last_play_ms <= ?)').bind(ms, Math.floor(ms / 1000), rid, gs.token, ms - betGapMs(c.env)).run();
+  return !!(r.meta && r.meta.changes);
+}
+
 // ---- DopeSlot 自家格式（財神補庫等）：/ds/auth、/ds/play ----
 // 財神補庫 40 條線：總押注除以 40 是每線押注，小押注時贏分會有不到 0.01 點的零頭，一律無條件捨去到 0.01 點
 const DS_BETS = SLOT_BETS;
@@ -953,23 +976,34 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
     if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
     const B = Number(b.bet), buy = b.buy == null ? -1 : Number(b.buy);
     if (!bets.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
+    // 重送保護：遊戲每一轉帶一個 rid。網路斷掉重送同一個 rid 時，回上次的結果，不會再下一注
+    const rid = typeof b.rid === 'string' && /^[\w-]{8,64}$/.test(b.rid) ? b.rid : null;
+    if (rid && gs.last_rid === rid) {
+      if (gs.last_resp) return new Response(gs.last_resp, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...rgsCors(req) } });
+      return rgsErr(req, 'ERR_BUSY', '這一轉還在處理中', 409);
+    }
     // 結果超過單局派彩上限就作廢重開
     let r, redrawn = -1; const cap = maxPayout(c.env);
     try { do { r = DS_ENGINES[lg.ds](B, buy); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
     if (buy >= 0 && r.cost > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400);
     if (r.win > cap) { scaleWins(r.round, cap / r.win); r.win = cap; } // 保險：連開 200 次都超過才會走到這裡
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+    if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
+    const clearRid = () => (rid ? c.db.prepare('UPDATE game_sessions SET last_rid = NULL WHERE token = ? AND last_rid = ?').bind(gs.token, rid).run() : null);
     const roundId = lg.ds + '-' + randomHex(12);
     let after;
     try {
       after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100, ...(redrawn ? { redrawn } : {}) }, result: { engine: ENGINE_VER[lg.ds], round: r.round } });
     } catch (e) {
+      await clearRid(); // 這一轉沒成立，同一個 rid 之後可以重來
       if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', '額度不足', 400);
       if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
       if (String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
       throw e;
     }
-    return rgsJson(req, { ok: true, round: r.round, win: r.win, cost: r.cost, balance: after, id: roundId });
+    const out = { ok: true, round: r.round, win: r.win, cost: r.cost, balance: after, id: roundId };
+    if (rid) await c.db.prepare('UPDATE game_sessions SET last_resp = ? WHERE token = ? AND last_rid = ?').bind(JSON.stringify(out), gs.token, rid).run();
+    return rgsJson(req, out);
   }
   return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
 }

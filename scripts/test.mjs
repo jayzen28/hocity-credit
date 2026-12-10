@@ -266,6 +266,30 @@ bdt = await ag('/bet/' + g1row.id);
 ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === null, '財神補庫明細帶每一步盤面', bdt.bet && bdt.bet.result && Object.keys(bdt.bet.result));
 
 // 單一登入：同帳號在別處登入，舊登入和舊的遊戲憑證都失效；登出也讓遊戲憑證失效
+// 重送保護、斷線續玩
+{
+  const Ld = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+  const cnt = async () => (await ag('/bets?mine=1&game=night-market-tycoon')).items.filter((x) => x.id > 0).length; const n0 = await cnt();
+  const rid = 'test-rid-' + Date.now();
+  const p1 = await rgs('/ds/play', { sessionID: Ld.token, bet: 10, rid });
+  const p2 = await rgs('/ds/play', { sessionID: Ld.token, bet: 10, rid });
+  const n1 = await cnt();
+  ok(p1.status === 200 && p2.status === 200 && p1.j.id === p2.j.id && p2.j.balance === p1.j.balance && n1 === n0 + 1, '同一轉重送（同 rid）：回同一個結果，只下一注', { a: p1.j.id, b: p2.j.id, n0, n1 });
+  const p3 = await rgs('/ds/play', { sessionID: Ld.token, bet: 10, rid: rid + 'b' });
+  ok(p3.status === 200 && p3.j.id !== p1.j.id, '換新的 rid 是新的一注', p3.j.id);
+  // NEON：下注後沒播完就斷線 → 重新進遊戲會拿到那一局
+  const Ln = await ag('/game/launch', { game_id: 'neon-city' });
+  const pl = await rgs('/wallet/play', { sessionID: Ln.token, amount: 10e6, mode: 'base' });
+  let au = await rgs('/wallet/authenticate', { sessionID: Ln.token });
+  ok(au.j.round && au.j.round.active && au.j.round.betID === pl.j.round.betID && JSON.stringify(au.j.round.state) === JSON.stringify(pl.j.round.state) && au.j.balance.amount === pl.j.balance.amount, 'NEON 斷線後重新連線：帶回還沒播完的那一局，餘額先不含派彩', { has: !!au.j.round });
+  const Ln2 = await ag('/game/launch', { game_id: 'neon-city' });
+  au = await rgs('/wallet/authenticate', { sessionID: Ln2.token });
+  ok(au.j.round && au.j.round.betID === pl.j.round.betID && au.j.round.amount === 10e6 && au.j.round.payoutMultiplier === pl.j.round.payoutMultiplier, 'NEON 從大廳重新進遊戲：一樣帶回那一局', au.j.round && au.j.round.betID);
+  const er = await rgs('/wallet/end-round', { sessionID: Ln2.token });
+  au = await rgs('/wallet/authenticate', { sessionID: Ln2.token });
+  ok(!au.j.round && au.j.balance.amount === er.j.balance.amount, '播完（end-round）後不再重播，餘額含派彩', au.j);
+}
+
 const Lk = await ag('/game/launch', { game_id: 'neon-city' });
 const ag2 = await loginAs(agMe.account.username, 'Pass12345');
 ok((await ag2('/me')).ok, '同帳號第二個裝置登入成功');
