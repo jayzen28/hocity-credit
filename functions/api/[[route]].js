@@ -9,6 +9,7 @@ import {
 import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
 import { NeonEngine } from '../../lib/neon.js';
 import * as G1 from '../../lib/engines/g1.js';
+import * as G2 from '../../lib/engines/g2.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -717,6 +718,7 @@ const LIVE_GAMES = {
   'neon-city': { name: 'NEON CITY', cat: 'slot', rgs: true },
   // ds＝DopeSlot 自家格式：遊戲頁帶 op_url，呼叫 /api/rgs/ds/*，伺服器跑同一份引擎（lib/engines）
   'fortune-gods-vault': { name: '財神補庫', cat: 'slot', ds: 'g1' },
+  'night-market-tycoon': { name: '夜市大亨', cat: 'slot', ds: 'g2', bets: [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000] },
 };
 const RGS_MONEY = 1e6;
 const RGS_BETS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -827,15 +829,24 @@ const DS_ENGINES = {
     const round = E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null); // 購買＝保證進免費遊戲（跟遊戲頁一致）
     return { round, cost: bought ? B * bought.x : B, win: Math.round(round.total * B / 40 * 100) / 100, mult: bought ? bought.x : 1 };
   },
+  g2: (B, buyIdx) => {
+    const E = G2.ENGINE, BUYS = G2.BUYS, rng = cryptoRng(), LOW_W = 12.2; // LOW_W 跟遊戲頁一致
+    const bought = buyIdx >= 0 ? BUYS[buyIdx] : null;
+    if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
+    const M = E.makeModel(LOW_W, E.SCAT_W, bought ? bought.ps : E.VERSIONS[94]);
+    const round = E.playRound(M, rng, bought ? 'free' : null, bought ? bought.opts : null);
+    return { round, cost: bought ? B * bought.x : B, win: Math.round(round.total * B * 100) / 100 };
+  },
 };
 function cryptoRng() { const buf = new Uint32Array(256); let i = 256; return () => { if (i >= 256) { crypto.getRandomValues(buf); i = 0; } return buf[i++] / 4294967296; }; }
 
 async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
-  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets: DS_BETS, user: acc.username, currency: '點' });
+  const bets = lg.bets || DS_BETS;
+  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, user: acc.username, currency: '點' });
   if (p === '/ds/play') {
     if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
     const B = Number(b.bet), buy = b.buy == null ? -1 : Number(b.buy);
-    if (!DS_BETS.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
+    if (!bets.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
     let r;
     try { r = DS_ENGINES[lg.ds](B, buy); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);

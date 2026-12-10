@@ -2,7 +2,7 @@
 // 存成 lib/engines/<dir>.js 給伺服器算結果。官網改了遊戲數學就重跑：node scripts/sync-engines.mjs ../dopeslot
 import fs from 'node:fs';
 const root = process.argv[2] || '../dopeslot';
-const GAMES = ['g1'];
+const GAMES = ['g1', 'g2'];
 for (const dir of GAMES) {
   const html = fs.readFileSync(`${root}/${dir}/index.html`, 'utf8');
   const a = html.indexOf('const ENGINE = (() => {');
