@@ -1,5 +1,5 @@
 // 豪彩城 信用版 前端（單頁，手機＋電腦版）
-import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=3';
+import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=4';
 document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');

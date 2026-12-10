@@ -2,7 +2,7 @@
 // 存成 lib/engines/<dir>.js 給伺服器算結果。官網改了遊戲數學就重跑：node scripts/sync-engines.mjs ../dopeslot
 import fs from 'node:fs';
 const root = process.argv[2] || '../dopeslot';
-const GAMES = ['g1', 'g2'];
+const GAMES = ['g1', 'g2', 'g3', 'luckylamb', 'catgirls', 'dragonpalace'];
 for (const dir of GAMES) {
   const html = fs.readFileSync(`${root}/${dir}/index.html`, 'utf8');
   const a = html.indexOf('const ENGINE = (() => {');
@@ -16,3 +16,84 @@ for (const dir of GAMES) {
   fs.writeFileSync(`lib/engines/${dir}.js`, out);
   console.log(dir, out.length);
 }
+
+// 皇冠水果盤：遊戲頁沒有 ENGINE 物件，直接抽「輪帶＋賠率＋算分」那一段
+{
+  const html = fs.readFileSync(`${root}/crownfruit/index.html`, 'utf8');
+  const a = html.indexOf("const SYMS='COMBWST';"), b = html.indexOf('function randStops()', a);
+  if (a < 0 || b < 0) throw new Error('crownfruit: 找不到引擎');
+  const body = html.slice(a, b).replace(/^const LCOL=.*\n/m, '').replace(/^const rint=.*\n/m, '');
+  const out = `// 由 dopeslot/crownfruit/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\n${body}const ENGINE = { STRIPS, PAY, ANY7, NL, LINES, gridOf, evalGrid };\nconst BUYS = [];\nexport { ENGINE, BUYS };\n`;
+  fs.writeFileSync('lib/engines/crownfruit.js', out);
+  console.log('crownfruit', out.length);
+}
+
+// 超7水果：抽「權重＋賠率＋算分＋抽盤面」那一段，亂數改成可以從外面給（rng）；再加上「一局」的寫法（含 FEVER 計數與送局）
+{
+  const html = fs.readFileSync(`${root}/super7/index.html`, 'utf8');
+  const a = html.indexOf("const SYMS='COMBWYRUS';"), b = html.indexOf('/* ================= 狀態', a);
+  if (a < 0 || b < 0) throw new Error('super7: 找不到引擎');
+  const body = html.slice(a, b).replace(/^const (LCOL|LNAME)=.*\n/mg, '').replace(/Math\.random\(\)/g, 'rng()');
+  if (!/function pickGrid\(force\)/.test(body) || !/const FV_C=\d+,FV_B=\d+;/.test(body)) throw new Error('super7: 引擎寫法變了');
+  const out = `// 由 dopeslot/super7/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\nlet rng = Math.random;\n${body}
+// 一局＝付費的一轉；三荔枝／三鈴鐺連線各自倒數，數到 0 送一轉（同一注），送的那一轉不倒數。
+// st＝{ fc, fb }（這個押注目前的計數，會被改）。贏分用押注 8（每線 1）算成整數再除回倍數。
+const STATE0 = () => ({ fc: FV_C, fb: FV_B });
+function playRound(r, st) {
+  rng = r;
+  const g = pickGrid(null), res = evalGrid(g, 8);
+  let trig = null;
+  if (res.c3 && --st.fc <= 0) { trig = 'C'; st.fc = FV_C; }
+  if (res.b3 && --st.fb <= 0) { trig = trig || 'B'; st.fb = FV_B; }
+  let free = null, fw = 0;
+  if (trig) { free = pickGrid(null); fw = evalGrid(free, 8).win; }
+  const rows = (x) => x.map((row) => row.join(''));
+  return { g: rows(g), win: res.win / 8, trig, free: free && rows(free), fwin: fw / 8, fc: st.fc, fb: st.fb, total: (res.win + fw) / 8 };
+}
+const ENGINE = { LINES, FV_C, FV_B, evalGrid, pickGrid, playRound, STATE0 };
+const BUYS = [];
+export { ENGINE, BUYS };
+`;
+  fs.writeFileSync('lib/engines/super7.js', out);
+  console.log('super7', out.length);
+}
+
+// 夜上海：數學核心本來就是獨立檔（shanghai/engine.js），整份拿來，再加上「一局」的寫法（把潛入行動每一轉記下來，遊戲頁照著演）
+{
+  const src = fs.readFileSync(`${root}/shanghai/engine.js`, 'utf8');
+  const a = src.indexOf('const SH = (() => {'), b = src.indexOf('\n})();', a);
+  if (a < 0 || b < 0 || !/function feature\(r, mode\)/.test(src)) throw new Error('shanghai: 引擎寫法變了');
+  const out = `// 由 dopeslot/shanghai/engine.js 自動抽出（scripts/sync-engines.mjs），不要手改\n${src.slice(a, b + 6)}
+// 整段潛入行動，跟 SH.feature 同一套流程（遊戲頁 feature() 也是這樣走），差別只在把每一轉記下來
+function featureRec(r, mode) {
+  const C = SH.C; let scene = mode === 'b500' ? 2 : 0, lives = mode === 'b500' ? 5 : 3, keys = 0, total = 0, n = 0; const spins = [];
+  while (lives > 0 && n < C.maxSpins) {
+    n++; const s = SH.free(r, scene, mode); total += s.win; s.scene = scene; spins.push(s);
+    if (s.alarm) lives--;
+    if (s.key && ++keys >= C.keysPer) { keys = 0; if (scene < 2) scene++; else { const j = SH.jackpot(r); s.jack = [j[0], j[1]]; total += j[1]; if (mode !== 'b500') break; } }
+  }
+  return { mode, spins, total };
+}
+// 一局：沒買＝主遊戲一轉，密碼集滿 4 個進潛入行動；買＝直接進潛入行動。st＝{ cip }（這個押注收集到的密碼數，會被改）
+const STATE0 = () => ({ cip: 0 });
+function playRound(r, mode, st) {
+  let base = null, feat = null, total = 0, fmode = mode;
+  if (!mode) { base = SH.base(r); total += base.win; if (base.cipher && ++st.cip >= 4) { st.cip = 0; fmode = 'n'; } }
+  if (fmode) { feat = featureRec(r, fmode); total += feat.total; }
+  return { base, cip: st.cip, feat, total };
+}
+// 這一局實際派多少點（押注 B）：每一轉各自四捨五入到 0.01 點再加總，跟遊戲頁一轉一轉加上去的數字完全一樣
+function payFor(round, B) {
+  const c = (x) => Math.round(x * B * 100); let cents = 0;
+  if (round.base) cents += c(round.base.win);
+  if (round.feat) for (const s of round.feat.spins) { cents += c(s.win); if (s.jack) cents += c(s.jack[1]); }
+  return cents / 100;
+}
+const ENGINE = { SH, featureRec, playRound, payFor, STATE0 };
+const BUYS = [{ x: 100, mode: 'b100' }, { x: 500, mode: 'b500' }];
+export { ENGINE, BUYS };
+`;
+  fs.writeFileSync('lib/engines/shanghai.js', out);
+  console.log('shanghai', out.length);
+}
+

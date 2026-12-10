@@ -7,8 +7,18 @@ const ASSET = 'https://dopeslot.net/';
 const NEON = { names: ['火鶴', '調酒', '鈔票', '衝鋒槍', '鑽石', '鱷魚', '重機', '快艇', '跑車'], files: ['flamingo', 'cocktail', 'cash', 'smg', 'diamond', 'gator', 'bike', 'boat', 'car'] };
 const G1 = [['caishen', '財神'], ['lion', '舞獅'], ['baby', '福娃'], ['koi', '錦鯉'], ['ingot', '金元寶'], ['hongbao', '紅包'], ['platter', '團圓盤'], ['lantern', '紅燈籠'], ['dragon', '金龍頭（百搭）'], ['crate', '爆竹箱']];
 const G2 = [['boba', '珍珠奶茶'], ['chicken', '雞排'], ['sausage', '烤香腸'], ['mango', '芒果冰'], ['tanghulu', '糖葫蘆'], ['potato', '地瓜球'], ['wheel', '車輪餅'], ['cotton', '棉花糖'], ['pinball', '彈珠台']];
+const G3 = [['suneye', '太陽之眼'], ['mooneye', '月亮之眼'], ['anubis', '阿努比斯'], ['hathor', '愛神'], ['ankh', '安卡'], ['cobra', '眼鏡蛇'], ['gemR', '紅寶石'], ['gemY', '黃寶石'], ['gemG', '綠寶石'], ['wedjat', '荷魯斯之眼']];
+const LAMB = [['lamb', '羊寶寶'], ['bell', '金鈴鐺'], ['ruyi', '如意'], ['orange', '大吉橘'], ['a', 'A'], ['k', 'K'], ['q', 'Q'], ['j', 'J'], ['t10', '10'], ['wild', '金羊（百搭）'], ['scatter', '紅包']];
+const CATS = [['cat0', '黑貓'], ['cat1', '暹羅'], ['cat2', '布偶'], ['cat3', '橘貓'], ['cat4', '波斯'], ['a', 'A'], ['k', 'K'], ['q', 'Q'], ['j', 'J'], ['t10', '10'], ['bell', '金貓鈴']];
+const DPAL = [['dragon', '金龍'], ['turtle', '神龜'], ['crown', '珊瑚寶冠'], ['conch', '海螺'], ['a', 'A'], ['k', 'K'], ['q', 'Q'], ['j', 'J'], ['t10', '10'], ['wild', '龍王令（百搭）'], ['pearl', '珍珠']];
+const CROWN = { C: ['s_c', '荔枝'], O: ['s_o', '橘子'], M: ['s_m', '橄欖'], B: ['s_b', '鈴鐺'], W: ['s_w', '西瓜'], S: ['s_s', '7'], T: ['s_t', '皇冠 777'] };
+const S7 = { C: '荔枝', O: '橘子', M: '橄欖', B: '鈴鐺', W: '西瓜', Y: '金 BAR', R: '紅 BAR', U: '藍 BAR', S: '7' };
+const SHN = ['10', 'J', 'Q', 'K', '香檳', '摺扇', '懷錶', '留聲機', '密電', 'WILD', '鑰匙', '警報'], SH_SC = ['舞廳', '貴賓包廂', '保險庫'], SH_MULT = [5, 8, 15];
+const DP_JP = ['MINI', 'MINOR', 'MAJOR', 'GRAND'];
 const MODE = { base: '主遊戲', buy5: '購買免費遊戲 5★', buy6: '購買免費遊戲 6★' };
-const BUY_NAME = { 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'] };
+const BUY_NAME = { 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'],
+  'shanghai-nights': ['潛入行動', '直攻保險庫'],
+  'eye-of-horus': ['荷魯斯之眼', '神諭寶珠', '法老寶藏'], 'golden-lucky-lamb': ['羊寶寶報喜', '羊圈滿滿', '三羊開泰'], 'hot-cat-girls': ['貓娘派對', '雙倍變身', '貓后寵愛'], 'dragon-palace-treasure': ['龍宮尋寶', '珍珠滿倉', '龍王賜寶'] };
 
 export function modeName(x) {
   const d = x.detail || {};
@@ -25,10 +35,10 @@ export function summary(x) {
 }
 
 // 盤面：grid[欄][列]，cell(v) 回傳一格的 HTML
-function board(grid, cell) {
+function board(grid, cell, nRows) {
   if (!Array.isArray(grid) || !grid.length) return '';
-  const cols = grid.length, rows = grid[0].length; let h = '';
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) h += `<span class="bc">${cell(grid[c][r])}</span>`;
+  const cols = grid.length, rows = nRows || grid[0].length; let h = '';
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) h += `<span class="bc">${cell(grid[c][r], c, r)}</span>`;
   return `<div class="bboard" style="grid-template-columns:repeat(${cols},1fr)">${h}</div>`;
 }
 const img = (src, alt) => `<img src="${ASSET}${src}" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy">`;
@@ -87,6 +97,123 @@ function g2Steps(round, bet) {
   return out.join('');
 }
 
+// 共用：一轉的標題、收尾（加碼、保底、本局派彩）
+const spinHd = (sp, n) => `<div class="bstep hd">${sp.type === 'free' ? `免費遊戲第 ${n} 轉` : '主遊戲'}</div>`;
+const spinSum = (w, amt) => (w > 0 ? `<div class="bstep sum">這一轉贏 <b>${amt(w)}</b></div>` : '<div class="bstep sum muted">這一轉沒有中獎</div>');
+function roundEnd(round, amt, out) {
+  if (round.tier > 1) out.push(`<div class="bstep">加碼 ×${round.tier}</div>`);
+  if (round.floored) out.push('<div class="bstep">補到保底獎金</div>');
+  out.push(`<div class="bstep fin">本局派彩 <b>${amt(round.total)}</b> 點</div>`);
+  return out.join('');
+}
+// 荷魯斯之眼：消除＋寶珠倍數
+function g3Steps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0;
+  const cell = (v) => v >= 100 ? `${img('g3/assets/orb.webp', '寶珠 ×' + (v - 100))}<b class="bx">×${v - 100}</b>` : G3[v] ? img(`g3/assets/${G3[v][0]}.webp`, G3[v][1]) : '';
+  for (const sp of round.spins || []) {
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    (sp.cascades || []).forEach((cs, i) => {
+      if (i === 0 || cs.wins.length) out.push(board(cs.grid, cell));
+      if (cs.wins.length) out.push(`<div class="bstep">消除：${cs.wins.map((w) => `${(G3[w.sym] || [])[1] || ''} ${w.count} 個 +${amt(w.pay)}`).join('、')}</div>`);
+    });
+    if (sp.orbSum > 0 && sp.base > 0) out.push(`<div class="bstep">寶珠倍數合計 ×${sp.orbSum}${sp.mult > 1 && sp.mult !== sp.orbSum ? `，這一轉倍數 ×${sp.mult}` : ''}</div>`);
+    if (sp.scatPay) out.push(`<div class="bstep">荷魯斯之眼 ${sp.scat} 個 +${amt(sp.scatPay)}</div>`);
+    out.push(spinSum((sp.win || 0) + (sp.scatPay || 0), amt));
+    if (sp.freeAwarded) out.push(`<div class="bstep">免費遊戲 +${sp.freeAwarded} 次</div>`);
+  }
+  return roundEnd(round, amt, out);
+}
+// 金喜羊羊：路數＋會走的金羊（每一轉可能有好幾步）
+function lambSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0;
+  for (const sp of round.spins || []) {
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    (sp.steps || []).forEach((st, i) => {
+      const cell = (v, c, r) => { const m = st.wm && st.wm[c] ? st.wm[c][r] : 0; return LAMB[v] ? img(`luckylamb/assets/${LAMB[v][0]}.webp`, LAMB[v][1]) + (m > 1 ? `<b class="bx">×${m}</b>` : '') : ''; };
+      if (i === 0 || st.wins.length) out.push((i > 0 ? `<div class="bstep muted">金羊走第 ${i} 步</div>` : '') + board(st.g, cell));
+      if (st.wins.length) out.push(`<div class="bstep">中獎：${st.wins.map((w) => `${(LAMB[w.sym] || [])[1] || ''} ${w.count} 連${w.ways > 1 ? ` ${w.ways} 路` : ''}${w.mult > 1 ? ` ×${fmt(w.mult)}` : ''} +${amt(w.pay)}`).join('、')}</div>`);
+    });
+    if (sp.scatPay) out.push(`<div class="bstep">紅包 ${sp.scat} 個 +${amt(sp.scatPay)}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+    if (sp.freeAwarded) out.push(`<div class="bstep">免費遊戲 +${sp.freeAwarded} 次</div>`);
+  }
+  return roundEnd(round, amt, out);
+}
+// 火辣貓娘：10 條線＋變身貓擴展
+function catSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0;
+  const cell = (v) => CATS[v] ? img(`catgirls/assets/${CATS[v][0]}.webp`, CATS[v][1]) : '';
+  if (round.exp && round.exp.length) out.push(`<div class="bstep">這次免費遊戲的變身貓：${round.exp.map((x) => (CATS[x] || [])[1] || '').join('、')}</div>`);
+  for (const sp of round.spins || []) {
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0) + board(sp.g, cell));
+    if (sp.wins && sp.wins.length) out.push(`<div class="bstep">中 ${sp.wins.length} 條線：${sp.wins.map((w) => `第 ${w.line + 1} 線 ${(CATS[w.sym] || [])[1] || ''} ${w.count} 連 +${amt(w.pay)}`).join('、')}</div>`);
+    for (const e of sp.exp || []) out.push(`<div class="bstep">變身貓「${(CATS[e.sym] || [])[1] || ''}」擴展 ${e.n} 軸 +${amt(e.pay)}</div>`);
+    if (sp.scatPay) out.push(`<div class="bstep">金貓鈴 ${sp.scat} 個 +${amt(sp.scatPay)}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+    if (sp.freeAwarded) out.push(`<div class="bstep">免費遊戲 +${sp.freeAwarded} 次</div>`);
+  }
+  return roundEnd(round, amt, out);
+}
+// 龍宮寶藏：25 條線＋集珍珠（珍珠上的數字是押注的倍數，GRAND 等是固定獎）
+function dpSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = [];
+  const pearl = (p) => (p ? `${img('dragonpalace/assets/pearl.webp', '珍珠')}<b class="bx">${p.j != null ? DP_JP[p.j] : p.v}</b>` : '');
+  for (const sp of round.spins || []) {
+    if (sp.type === 'hw') {
+      out.push(`<div class="bstep hd">集珍珠（共 ${sp.rounds ? sp.rounds.length : 0} 次重轉，最後的盤面）</div>${board(sp.cells, (v) => pearl(v), sp.rows)}`);
+      out.push(`<div class="bstep sum">珍珠合計 <b>${amt(sp.sum)}</b>${sp.grand ? '（全滿，含 GRAND）' : ''}</div>`);
+    } else {
+      const cell = (v, c, r) => (v === 10 ? pearl(sp.pv && sp.pv[c] ? sp.pv[c][r] || {} : {}) : DPAL[v] ? img(`dragonpalace/assets/${DPAL[v][0]}.webp`, DPAL[v][1]) : '');
+      out.push(`<div class="bstep hd">主遊戲</div>${board(sp.g, cell)}`);
+      if (sp.wins && sp.wins.length) out.push(`<div class="bstep">中 ${sp.wins.length} 條線：${sp.wins.map((w) => `第 ${w.line + 1} 線 ${(DPAL[w.sym] || [])[1] || ''} ${w.count} 連 +${amt(w.pay)}`).join('、')}</div>`);
+      out.push(spinSum(sp.win || 0, amt));
+    }
+  }
+  return roundEnd(round, amt, out);
+}
+// 皇冠水果盤：20 條線＋任意 7
+function crownSteps(round, bet) {
+  const amt = (v) => fmt(Math.floor(v * bet * 100 + 1e-6) / 100), out = [];
+  out.push(board((round.g || []).map((c) => c.split('')), (v) => CROWN[v] ? img(`crownfruit/assets/${CROWN[v][0]}.webp`, CROWN[v][1]) : ''));
+  for (const w of round.wins || []) out.push(`<div class="bstep">第 ${w.i + 1} 線：${(CROWN[w.sym] || [])[1] || ''} ${w.n} 連 +${fmt(w.x * bet)}</div>`);
+  if (round.any7) out.push(`<div class="bstep">任意 7：${round.any7.n} 個 +${fmt(round.any7.x * bet)}</div>`);
+  if (!(round.total > 0)) out.push('<div class="bstep sum muted">這一轉沒有中獎</div>');
+  return roundEnd(round, amt, out);
+}
+// 超7水果：3×3、8 條線；三荔枝／三鈴鐺連線倒數到 0 送一轉
+function s7Steps(round, bet) {
+  const amt = (v) => fmt(Math.floor(v * bet * 100 + 1e-6) / 100), out = [];
+  const bd = (rows) => board([0, 1, 2].map((c) => rows.map((r) => r[c])), (v) => S7[v] ? img(`super7/assets/s_${v.toLowerCase()}.webp`, S7[v]) : '');
+  out.push('<div class="bstep hd">主遊戲</div>' + bd(round.g || []), spinSum(round.win, amt));
+  if (round.trig) out.push(`<div class="bstep">${round.trig === 'C' ? '荔枝' : '鈴鐺'}計數歸零，送 1 轉</div><div class="bstep hd">送的一轉</div>` + bd(round.free || []), spinSum(round.fwin, amt));
+  out.push(`<div class="bstep muted">這一局之後的計數：荔枝 ${round.fc}、鈴鐺 ${round.fb}</div>`);
+  return roundEnd(round, amt, out);
+}
+// 夜上海：243 路；主遊戲收集密電，集滿 4 個進潛入行動（鑰匙升級場景、警報扣機會、保險庫開獎）
+function shSteps(round, bet) {
+  const r2 = (v) => Math.round(v * bet * 100) / 100, amt = (v) => fmt(r2(v)), out = []; let cents = 0;
+  const cell = (v) => v === 9 ? '<b class="bx" style="position:static">WILD</b>' : SHN[v] ? img(`shanghai/s${v}.webp`, SHN[v]) : '';
+  const one = (s, mult) => {
+    out.push(board(s.g, cell));
+    if (s.wild && s.wild.length) out.push(`<div class="bstep">美人計：第 ${s.wild[0] + 1} 軸整條 WILD</div>`);
+    if (s.hits && s.hits.length) out.push(`<div class="bstep">${s.hits.map((h) => `${SHN[h.s]} ${h.n} 連 ${h.ways} 路 +${amt(h.w * (mult || 1))}`).join('、')}</div>`);
+    cents += Math.round(s.win * bet * 100); out.push(spinSum(s.win, amt));
+  };
+  if (round.base) { out.push('<div class="bstep hd">主遊戲</div>'); one(round.base); if (round.base.cipher) out.push(`<div class="bstep">收集到密電${round.feat ? '，集滿 4 個' : `（${round.cip}/4）`}</div>`); }
+  if (round.feat) {
+    out.push(`<div class="bstep hd">潛入行動${round.feat.mode === 'b500' ? '（直攻保險庫）' : ''}</div>`);
+    round.feat.spins.forEach((s, i) => {
+      out.push(`<div class="bstep hd">第 ${i + 1} 轉（${SH_SC[s.scene]}，贏分 ×${SH_MULT[s.scene]}）</div>`); one(s, SH_MULT[s.scene]);
+      if (s.alarm) out.push('<div class="bstep">警報：機會 −1</div>');
+      if (s.key) out.push('<div class="bstep">拿到鑰匙</div>');
+      if (s.jack) { cents += Math.round(s.jack[1] * bet * 100); out.push(`<div class="bstep">保險庫開啟：${esc(s.jack[0])} +${amt(s.jack[1])}</div>`); }
+    });
+  }
+  out.push(`<div class="bstep fin">本局派彩 <b>${fmt(cents / 100)}</b> 點</div>`);
+  return out.join('');
+}
+const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps };
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -94,6 +221,7 @@ export function detailHtml(b) {
   let steps = '';
   try {
     if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
+    else if (r.round && DS_STEPS[b.game_id]) steps = DS_STEPS[b.game_id](r.round, d.bet || b.stake);
     else if (r.round && r.round.steps) steps = g1Steps(r.round, d.bet || b.stake);
     else if (r.round && r.round.spins) steps = g2Steps(r.round, d.bet || b.stake);
     else if (r.reels) steps = `<div class="bstep hd">${esc(r.reels.join(' '))}</div><div class="bstep fin">倍數 x${fmt(r.mult)}，派彩 <b>${fmt(b.payout)}</b> 點</div>`;

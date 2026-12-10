@@ -5,14 +5,13 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import os from 'node:os';
 import { webcrypto } from 'node:crypto';
 import { RTP_STATS, govFor, govDraw } from '../lib/rtp.js';
-const GAME_ID = { neon: 'neon-city', g1: 'fortune-gods-vault', g2: 'night-market-tycoon' };
+import { DS_MODS, DS_DRAW, DS_GAME_ID, DS_STATE0 } from '../lib/ds-engines.js';
+const GAME_ID = { neon: 'neon-city', ...DS_GAME_ID };
 
 const MAX_BET = 1000, MAX_BUY = 10000, MAX_PAYOUT = 850000; // 跟 functions/api/[[route]].js 的 LIMITS 一致
-const MODES = [
-  ['neon', 'base', 1], ['neon', 'buy5', 100], ['neon', 'buy6', 500],
-  ['g1', 'base', 1], ['g1', 'buy0', 100], ['g1', 'buy1', 200], ['g1', 'buy2', 500],
-  ['g2', 'base', 1], ['g2', 'buy0', 100], ['g2', 'buy1', 200], ['g2', 'buy2', 500],
-];
+// 模式清單：NEON 三種，加上 lib/ds-engines.js 裡每一款的主遊戲與每個購買選項
+const MODES = [['neon', 'base', 1], ['neon', 'buy5', 100], ['neon', 'buy6', 500]];
+for (const k of Object.keys(DS_DRAW)) { MODES.push([k, 'base', 1]); DS_MODS[k].BUYS.forEach((b, i) => MODES.push([k, 'buy' + i, b.x])); }
 // 押到上限時，「贏分是押注的幾倍」超過這個數字就會超過單局派彩上限
 const capMult = (x) => (x === 1 ? MAX_PAYOUT / MAX_BET : MAX_PAYOUT / (MAX_BUY / x));
 // 主遊戲另外看押 500、300、200、100 點時的情況（押得越小，上限相對越高）；購買另外看花一半上限（5,000 點）時
@@ -28,17 +27,14 @@ async function makeRunner(game, mode) {
     const n = mode === 'buy6' ? 6 : 5;
     return mode === 'base' ? () => { E.seed((rng() * 4294967296) >>> 0); return E.roundBase(null).w / 100; } : () => { E.seed((rng() * 4294967296) >>> 0); return E.roundBuy(n, null).w / 100; };
   }
-  if (game === 'g1') {
-    const { ENGINE: E, BUYS } = await import('../lib/engines/g1.js');
-    const bought = mode === 'base' ? null : BUYS[+mode.slice(3)], ver = E.VERSIONS[94];
-    const M = bought ? E.makeModel(null, null, bought.ps) : E.makeModel(null, null, ver);
-    const FM = bought ? E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, bought.ps) : E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, ver);
-    return () => E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null).total / 40;
+  const bought = mode === 'base' ? null : DS_MODS[game].BUYS[+mode.slice(3)], draw = DS_DRAW[game];
+  if (DS_STATE0[game]) { // 有跨局進度的遊戲：每次從目前的進度開一局，被採用的那一局才把進度往前推（跟伺服器一樣）
+    let st = DS_STATE0[game](), pend = null;
+    const one = () => { pend = { ...st }; return draw(rng, bought, pend).w; };
+    one.commit = () => { st = pend; };
+    return one;
   }
-  const { ENGINE: E, BUYS } = await import('../lib/engines/g2.js');
-  const bought = mode === 'base' ? null : BUYS[+mode.slice(3)];
-  const M = E.makeModel(12.2, E.SCAT_W, bought ? bought.ps : E.VERSIONS[94]);
-  return () => E.playRound(M, rng, bought ? 'free' : null, bought ? bought.opts : null).total;
+  return () => draw(rng, bought).w; // 跟伺服器同一份接法
 }
 
 if (!isMainThread) {
@@ -51,6 +47,7 @@ if (!isMainThread) {
   let sum = 0, sum2 = 0, hits = 0, max = 0, over = 0, sumUnder = 0;
   for (let i = 0; i < n; i++) {
     const w = run(); // 贏分（押注的倍數）
+    if (run0.commit) run0.commit();
     sum += w; sum2 += w * w; if (w > 0) hits++; if (w > max) max = w;
     if (w > cm) over++; else sumUnder += w;
     if (w < x) { lo++; sumLo += w; }

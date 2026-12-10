@@ -8,8 +8,7 @@ import {
 } from '../../lib/util.js';
 import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
 import { NeonEngine } from '../../lib/neon.js';
-import * as G1 from '../../lib/engines/g1.js';
-import * as G2 from '../../lib/engines/g2.js';
+import { DS_MODS, DS_DRAW, DS_STATE0 } from '../../lib/ds-engines.js';
 import { RTP_STATS, RTP_MAX, RTP_MIN, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
@@ -863,6 +862,13 @@ const LIVE_GAMES = {
   // ds＝DopeSlot 自家格式：遊戲頁帶 op_url，呼叫 /api/rgs/ds/*，伺服器跑同一份引擎（lib/engines）
   'fortune-gods-vault': { name: '財神補庫', cat: 'slot', ds: 'g1' },
   'night-market-tycoon': { name: '夜市大亨', cat: 'slot', ds: 'g2' },
+  'eye-of-horus': { name: '荷魯斯之眼', cat: 'slot', ds: 'g3' },
+  'royal-crown-777': { name: '皇冠水果盤', cat: 'slot', ds: 'crownfruit' },
+  'super-777': { name: '超7水果', cat: 'slot', ds: 'super7' },
+  'shanghai-nights': { name: '夜上海', cat: 'slot', ds: 'shanghai' },
+  'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
+  'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
+  'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
 };
 const RGS_MONEY = 1e6;
 // 老虎機押注級距（Jay 2026-12-10 給的一般老虎機級距），三款共用；最高受 LIMITS.maxBet 限制
@@ -873,7 +879,7 @@ const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效�
 const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
 const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
-const ENGINE_VER = { neon: 'neon-2026-12-10', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10' };
+const ENGINE_VER = { neon: 'neon-2026-12-10', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：「永遠不會開出超過 85 萬的獎項」——算出來超過上限的結果直接作廢、重新開一局，直到不超過為止。
@@ -971,7 +977,7 @@ route('POST', '/game-switch', async (ctx) => {
 });
 
 // ---- 後台設定 RTP（只有大股東）：每款遊戲一個目標值，空白＝用遊戲原本的數字。上限 RTP_MAX（97%）寫死在 lib/rtp.js，後台改不了 ----
-const RTP_MODE_NAME = (gameId, mode) => (mode === 'base' ? '主遊戲' : gameId === 'neon-city' ? (mode === 'buy6' ? '購買 6★' : '購買 5★') : '購買「' + (((gameId === 'fortune-gods-vault' ? G1 : G2).BUYS[+mode.slice(3)] || {}).name || mode) + '」');
+const RTP_MODE_NAME = (gameId, mode) => (mode === 'base' ? '主遊戲' : gameId === 'neon-city' ? (mode === 'buy6' ? '購買 6★' : '購買 5★') : '購買「' + (((DS_MODS[(LIVE_GAMES[gameId] || {}).ds] || { BUYS: [] }).BUYS[+mode.slice(3)] || {}).name || mode) + '」');
 let RTP_CACHE = null, RTP_AT = 0;
 async function rtpTargets(db) {
   if (RTP_CACHE && Date.now() - RTP_AT < 10000) return RTP_CACHE;
@@ -1159,31 +1165,27 @@ async function playGate(c, gs, rid) {
 // 財神補庫 40 條線：總押注除以 40 是每線押注，小押注時贏分會有不到 0.01 點的零頭，一律無條件捨去到 0.01 點
 const DS_BETS = SLOT_BETS;
 const floor2 = (v) => Math.floor(v * 100 + 1e-6) / 100;
-const DS_ENGINES = {
-  g1: (B, buyIdx) => {
-    const E = G1.ENGINE, BUYS = G1.BUYS, rng = cryptoRng();
-    const ver = E.VERSIONS[94];
-    const bought = buyIdx >= 0 ? BUYS[buyIdx] : null;
-    if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
-    const M = bought ? E.makeModel(null, null, bought.ps) : E.makeModel(null, null, ver);
-    const FM = bought ? E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, bought.ps) : E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, ver);
-    const round = E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null); // 購買＝保證進免費遊戲（跟遊戲頁一致）
-    return { round, cost: bought ? Math.round(B * bought.x * 100) / 100 : B, win: floor2(round.total * B / 40), mult: bought ? bought.x : 1 };
-  },
-  g2: (B, buyIdx) => {
-    const E = G2.ENGINE, BUYS = G2.BUYS, rng = cryptoRng(), LOW_W = 12.2; // LOW_W 跟遊戲頁一致
-    const bought = buyIdx >= 0 ? BUYS[buyIdx] : null;
-    if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
-    const M = E.makeModel(LOW_W, E.SCAT_W, bought ? bought.ps : E.VERSIONS[94]);
-    const round = E.playRound(M, rng, bought ? 'free' : null, bought ? bought.opts : null);
-    return { round, cost: bought ? Math.round(B * bought.x * 100) / 100 : B, win: Math.round(round.total * B * 100) / 100 };
-  },
-};
+const DS_FLOOR = { g1: 1, crownfruit: 1, super7: 1 }; // 分線的遊戲（40 條、20 條、8 條線）
+// 開一局：算出這一局的過程、花費與贏分（引擎接法在 lib/ds-engines.js，RTP 模擬也用同一份）
+// st0＝這個押注目前的進度（只有 DS_STATE0 裡的遊戲有）：每次都從 st0 的副本開，回傳的 st 是這一局之後的進度
+function dsPlay(ds, B, buyIdx, st0) {
+  const bought = buyIdx >= 0 ? DS_MODS[ds].BUYS[buyIdx] : null;
+  if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
+  const st = st0 ? { ...st0 } : undefined;
+  const { round, w, pay } = DS_DRAW[ds](cryptoRng(), bought, st);
+  // 財神補庫 40 條線，小押注會有不到 0.01 點的零頭，無條件捨去；其他款四捨五入到 0.01 點
+  return { round, cost: bought ? Math.round(B * bought.x * 100) / 100 : B, win: pay ? pay(B) : DS_FLOOR[ds] ? floor2(w * B) : Math.round(w * B * 100) / 100, mult: bought ? bought.x : 1, st };
+}
 function cryptoRng() { const buf = new Uint32Array(256); let i = 256; return () => { if (i >= 256) { crypto.getRandomValues(buf); i = 0; } return buf[i++] / 4294967296; }; }
 
 async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const bets = lim.bets;
-  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, max_buy: lim.maxBuy, user: acc.username, currency: '點' });
+  const mk0 = DS_STATE0[lg.ds]; // 有跨局進度的遊戲
+  if (p === '/ds/auth') {
+    let state;
+    if (mk0) { state = {}; for (const x of (await c.db.prepare('SELECT bet, state FROM game_state WHERE account_id = ? AND game_id = ?').bind(acc.id, gs.game_id).all()).results) { try { state[x.bet] = JSON.parse(x.state); } catch (e) { /* 壞掉的就當作沒有 */ } } }
+    return rgsJson(req, { ok: true, balance: acc.balance, bets, max_buy: lim.maxBuy, user: acc.username, currency: '點', ...(mk0 ? { state } : {}) });
+  }
   if (p === '/ds/play') {
     if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
     const B = pickBet(lim, Number(b.bet)), buy = b.buy == null ? -1 : Number(b.buy);
@@ -1197,24 +1199,39 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     // 結果超過單局派彩上限就作廢重開
     let r, redrawn = -1; const cap = lim.maxPayout;
     const rt = await rtpGov(c.db, gs.game_id, buy >= 0 ? 'buy' + buy : 'base'); // 後台有設定 RTP：照設定值調整（lib/rtp.js）
-    try { do { r = govDraw(() => DS_ENGINES[lg.ds](B, buy), (o) => o.win < o.cost, rt.gov, rnd01); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
+    let stRow = null, st0;
+    if (mk0) { stRow = await c.db.prepare('SELECT state FROM game_state WHERE account_id = ? AND game_id = ? AND bet = ?').bind(acc.id, gs.game_id, B).first(); try { st0 = stRow ? JSON.parse(stRow.state) : mk0(); } catch (e) { st0 = mk0(); } }
+    try { do { r = govDraw(() => dsPlay(lg.ds, B, buy, st0), (o) => o.win < o.cost, rt.gov, rnd01); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { if (!(e instanceof HttpError)) throw e; return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
     if (buy >= 0 && r.cost > lim.maxBuy) return rgsErr(req, 'ERR_GLE', buyOver(lim), 400);
     if (r.win > cap) { scaleWins(r.round, cap / r.win); r.win = cap; } // 保險：連開 200 次都超過才會走到這裡
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
     if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
     const clearRid = () => (rid ? c.db.prepare('UPDATE game_sessions SET last_rid = NULL WHERE token = ? AND last_rid = ?').bind(gs.token, rid).run() : null);
     const roundId = lg.ds + '-' + randomHex(12);
+    // 進度有變就先寫回去（只有進度還是剛剛讀到的那份才寫得進去，避免同時兩轉用到同一份進度）；這一轉沒成立再改回來
+    const stNew = mk0 ? JSON.stringify(r.st) : null, stOld = stRow ? stRow.state : null, stKey = [acc.id, gs.game_id, B];
+    const stChanged = mk0 && stNew !== (stOld || JSON.stringify(mk0()));
+    if (stChanged) {
+      const w = stOld == null
+        ? await c.db.prepare('INSERT OR IGNORE INTO game_state (account_id, game_id, bet, state, updated_at) VALUES (?, ?, ?, ?, ?)').bind(...stKey, stNew, now()).run()
+        : await c.db.prepare('UPDATE game_state SET state = ?, updated_at = ? WHERE account_id = ? AND game_id = ? AND bet = ? AND state = ?').bind(stNew, now(), ...stKey, stOld).run();
+      if (!w.meta.changes) { await clearRid(); return rgsErr(req, 'ERR_BUSY', '這一轉還在處理中', 409); }
+    }
+    const stUndo = () => (!stChanged ? null : stOld == null
+      ? c.db.prepare('DELETE FROM game_state WHERE account_id = ? AND game_id = ? AND bet = ? AND state = ?').bind(...stKey, stNew).run()
+      : c.db.prepare('UPDATE game_state SET state = ? WHERE account_id = ? AND game_id = ? AND bet = ? AND state = ?').bind(stOld, ...stKey, stNew).run());
     let after;
     try {
       after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100, ...(redrawn ? { redrawn } : {}), ...(rt.pct ? { rtp: rt.pct } : {}) }, result: { engine: ENGINE_VER[lg.ds], round: r.round } });
     } catch (e) {
       await clearRid(); // 這一轉沒成立，同一個 rid 之後可以重來
+      await stUndo();
       if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', '額度不足', 400);
       if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
       if (String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
       throw e;
     }
-    const out = { ok: true, round: r.round, win: r.win, cost: r.cost, balance: after, id: roundId };
+    const out = { ok: true, round: r.round, win: r.win, cost: r.cost, balance: after, id: roundId, ...(mk0 ? { state: r.st } : {}) };
     if (rid) await c.db.prepare('UPDATE game_sessions SET last_resp = ? WHERE token = ? AND last_rid = ?').bind(JSON.stringify(out), gs.token, rid).run();
     return rgsJson(req, out);
   }

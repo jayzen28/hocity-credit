@@ -139,7 +139,7 @@ r = await mb('/report?parent=' + shId);
 ok(!r.ok, '看不到上線的報表', r);
 
 // NEON CITY（RGS 接口，伺服器算結果）
-r = await ag('/game/launch', { game_id: 'super-777' });
+r = await ag('/game/launch', { game_id: 'dreamy-claw' });
 ok(!r.ok && r.code === 'not_live', '還沒接的遊戲不能開', r);
 r = await ge('/game/launch', { game_id: 'neon-city' });
 ok(!r.ok, '總代不能開遊戲', r);
@@ -268,12 +268,13 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
 // 單一登入：同帳號在別處登入，舊登入和舊的遊戲憑證都失效；登出也讓遊戲憑證失效
 // 其他幣別的限紅換算（匯率表）
 {
-  const c2 = 'u' + Math.random().toString(36).slice(2, 3).replace(/[^a-z0-9]/, 'x'), sf = Date.now().toString(36).slice(-4);
+  let c2 = '', sf = Date.now().toString(36).slice(-4);
   let fx = await bossOk('/fx');
   const usd0 = fx.items.find((x) => x.id === 'USD'), twd = fx.items.find((x) => x.id === 'TWD');
   ok(fx.ok && twd.max_bet === 1000 && twd.max_buy === 10000 && twd.bets.length === 17 && usd0.twd === 33 && usd0.max_bet === 30 && usd0.max_buy === 300 && usd0.min_bet === 0.1, '匯率表：台幣照原本，美元一注 0.1～30、購買最高 300', usd0);
   ok((await ge('/fx')).code === 'forbidden', '只有大股東能看匯率表');
-  await bossOk('/account', { username: c2 + 'sh' + sf, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 100000, unit_value: 1, code: c2, currency: 'USD', ip_lock: false });
+  // 股東代號 2 碼不能重複：本機測試庫越跑越多，撞到就換一個
+  for (let i = 0; i < 60; i++) { c2 = Math.random().toString(36).slice(2, 4).replace(/[^a-z0-9]/g, 'x').padEnd(2, 'y'); const cr2 = await bossOk('/account', { username: c2 + 'sh' + sf, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 100000, unit_value: 1, code: c2, currency: 'USD', ip_lock: false }); if (cr2.ok) break; }
   const s2 = await loginAs(c2 + 'sh' + sf, 'Pass1234', 'Pass12345');
   await s2('/account', { username: c2 + 'ge' + sf, password: 'Pass1234', share_pct: 60, rates: rates(1.8), credit: 50000 });
   const g2c = await loginAs(c2 + 'ge' + sf, 'Pass1234', 'Pass12345');
@@ -300,12 +301,92 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
   ok((await bossOk('/fx')).items.find((x) => x.id === 'USD').max_bet === 30 && !(await bossOk('/fx', { rates: { USD: 0 } })).ok, '改回 33；匯率不能是 0');
 }
 
+// 第 1 批新上架的老虎機：荷魯斯之眼、金喜羊羊、火辣貓娘、龍宮寶藏（跟財神補庫同一種接法）
+for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-lamb', '金喜羊羊'], ['hot-cat-girls', '火辣貓娘'], ['dragon-palace-treasure', '龍宮寶藏']]) {
+  const L = await ag('/game/launch', { game_id: gid });
+  ok(L.ok && /op_url=/.test(L.url) && L.name === gname, gname + '：可以進遊戲', L);
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(au.j.ok && au.j.bets.length === 17 && au.j.max_buy === 10000, gname + '：級距與購買上限', au.j);
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true;
+  for (let i = 0; i < 8; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 10, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; if (!Array.isArray(z.j.round.spins) || !(z.j.win >= 0) || Math.abs(z.j.win - Math.round(z.j.round.total * 10 * 100) / 100) > 1e-9) shape = false; } }
+  const zb = await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 0, rid: gid + 'b' + Date.now() });
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 8 && shape && zb.status === 200 && Math.abs(b1 - (b0 - 80 - 1000 + paid + zb.j.win)) < 0.001 && Math.abs(zb.j.balance - b1) < 0.001, gname + '：8 轉＋購買一次，額度對得起來', { n, shape, b0, b1, paid, buy: zb.j.win, err: zb.j.error });
+  const over = await rgs('/ds/play', { sessionID: L.token, bet: 50, buy: 2, rid: gid + 'o' + Date.now() });
+  ok(over.j.error === 'ERR_GLE' && (await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 9 })).j.error === 'ERR_VAL', gname + '：購買超過上限、不存在的購買選項都拒絕', over.j);
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+  const bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(last.length === 9 && bd.bet_no && bd.result && bd.result.round && bd.result.round.spins.length >= 1 && bd.detail.buy === 0 && bd.stake === 1000, gname + '：注單有注單號與完整盤面', { n: last.length, d: bd.detail });
+}
+// 皇冠水果盤：20 條線、沒有購買免費遊戲
+{
+  const gid = 'royal-crown-777', gname = '皇冠水果盤';
+  const L = await ag('/game/launch', { game_id: gid });
+  ok(L.ok && /op_url=/.test(L.url) && L.name === gname, gname + '：可以進遊戲', L);
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(au.j.ok && au.j.bets.length === 17, gname + '：級距', au.j);
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true, lastBal = 0;
+  for (let i = 0; i < 30; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 3, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; lastBal = z.j.balance; const r = z.j.round; if (!Array.isArray(r.stops) || r.stops.length !== 5 || r.g.length !== 5 || Math.abs(z.j.win - Math.floor(r.total * 3 * 100 + 1e-6) / 100) > 1e-9) shape = false; } }
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 30 && shape && Math.abs(b1 - (b0 - 90 + paid)) < 0.001 && Math.abs(lastBal - b1) < 0.001, gname + '：30 轉，額度對得起來', { n, shape, b0, b1, paid });
+  ok((await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 0 })).j.error === 'ERR_VAL' && (await rgs('/ds/play', { sessionID: L.token, bet: 7 })).j.error === 'ERR_VAL', gname + '：沒有購買、不在級距的押注都拒絕');
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+  const bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(last.length === 30 && bd.bet_no && bd.result.round.g.length === 5 && bd.stake === 3, gname + '：注單有注單號與盤面', { n: last.length, d: bd.detail });
+}
+// 超7水果：FEVER 計數存在伺服器，每個押注各一份
+{
+  const gid = 'super-777', gname = '超7水果';
+  const L = await ag('/game/launch', { game_id: gid });
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(L.ok && au.j.ok && au.j.bets.length === 17 && au.j.state && Object.keys(au.j.state).length === 0, gname + '：可以進遊戲，一開始沒有計數紀錄', au.j);
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true, trig = 0, st = { fc: 15, fb: 7 }, lastBal = 0;
+  for (let i = 0; i < 400; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 2, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; lastBal = z.j.balance; const r = z.j.round;
+    // 自己照規則推一次計數，跟伺服器回的要一樣
+    const has = (g, ch) => [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [6, 4, 2]].some((l) => l.every((k) => g.join('')[k] === ch));
+    let t = null; if (has(r.g, 'C') && --st.fc <= 0) { t = 'C'; st.fc = 15; } if (has(r.g, 'B') && --st.fb <= 0) { t = t || 'B'; st.fb = 7; }
+    if (t) trig++;
+    if (r.trig !== t || !!r.free !== !!t || z.j.state.fc !== st.fc || z.j.state.fb !== st.fb || Math.abs(z.j.win - Math.floor(r.total * 2 * 100 + 1e-6) / 100) > 1e-9) { shape = false; console.log('  super7 不一致', JSON.stringify({ r, st, t, s: z.j.state })); } } }
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 400 && shape && Math.abs(b1 - (b0 - 800 + paid)) < 0.001 && Math.abs(lastBal - b1) < 0.001, gname + `：400 轉，計數與送局（${trig} 次）都照規則，額度對得起來`, { n, shape, b0, b1, paid });
+  const z5 = await rgs('/ds/play', { sessionID: L.token, bet: 5, rid: gid + 'x' + Date.now() });
+  const au2 = await rgs('/ds/auth', { sessionID: (await ag('/game/launch', { game_id: gid })).token });
+  const s2 = au2.j.state[2] || { fc: 15, fb: 7 }, s5 = au2.j.state[5] || { fc: 15, fb: 7 };
+  ok(z5.j.ok && s2.fc === st.fc && s2.fb === st.fb && s5.fc === z5.j.state.fc && s5.fc >= 14 && s5.fb >= 6, gname + '：重新進遊戲計數還在，押 5 點的計數跟押 2 點分開', { s2, s5, st });
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+  const bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(bd.bet_no && bd.result.round.g.length === 3 && bd.stake === 5, gname + '：注單有注單號與盤面', { d: bd.detail });
+}
+// 夜上海：密電進度存在伺服器（每個押注各一份）；每一轉各自進位到 0.01 點
+{
+  const gid = 'shanghai-nights', gname = '夜上海';
+  const L = await ag('/game/launch', { game_id: gid });
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(L.ok && au.j.ok && au.j.bets.length === 17 && au.j.state && Object.keys(au.j.state).length === 0, gname + '：可以進遊戲，一開始沒有密電紀錄', au.j);
+  const payOf = (r, B) => { const c = (x) => Math.round(x * B * 100); let s = 0; if (r.base) s += c(r.base.win); if (r.feat) for (const x of r.feat.spins) { s += c(x.win); if (x.jack) s += c(x.jack[1]); } return s / 100; };
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true, feats = 0, cipN = 0, cip = 0, lastBal = 0;
+  for (let i = 0; i < 300; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 3, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; lastBal = z.j.balance; const r = z.j.round;
+    let f = false; if (r.base.cipher) { cipN++; if (++cip >= 4) { cip = 0; f = true; } } if (f) feats++;
+    if (!!r.feat !== f || z.j.state.cip !== cip || r.cip !== cip || Math.abs(z.j.win - payOf(r, 3)) > 1e-9) { shape = false; console.log('  夜上海不一致', JSON.stringify({ cip, f, st: z.j.state, win: z.j.win, pay: payOf(r, 3) })); } } }
+  const zb = await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 0, rid: gid + 'b' + Date.now() });
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 300 && shape && zb.j.ok && zb.j.cost === 1000 && zb.j.round.feat.spins.length >= 3 && !zb.j.round.base && Math.abs(zb.j.win - payOf(zb.j.round, 10)) < 1e-9 && Math.abs(b1 - (b0 - 900 - 1000 + paid + zb.j.win)) < 0.001, gname + `：300 轉（收到密電 ${cipN} 次、進潛入行動 ${feats} 次）＋購買一次，額度對得起來`, { n, shape, b0, b1, paid, buy: zb.j });
+  const over = await rgs('/ds/play', { sessionID: L.token, bet: 50, buy: 1, rid: gid + 'o' + Date.now() });
+  const au2 = await rgs('/ds/auth', { sessionID: (await ag('/game/launch', { game_id: gid })).token });
+  ok(over.j.error === 'ERR_GLE' && ((au2.j.state[3] || {}).cip || 0) === cip && !au2.j.state[10], gname + '：購買超過上限拒絕；重新進遊戲密電進度還在，購買不動進度', { over: over.j, st: au2.j.state, cip });
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+  const bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(bd.bet_no && bd.result.round.feat.spins.length >= 3 && bd.stake === 1000 && bd.detail.buy === 0, gname + '：注單有注單號與完整過程', { d: bd.detail });
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 10, '大廳有 10 款可以玩');
+
+
 // 遊戲開關（維護）
 {
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 5 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋3 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 12 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋10 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
@@ -347,7 +428,7 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 97 && li.items.length === 3 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 3 && x.modes.every((m) => m.rtp > 85 && m.rtp < 97)), 'RTP 清單：3 款、預設都是原本的數字、上限 97', li.items);
+  ok(li.ok && li.max === 97 && li.items.length === 10 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 85 && m.rtp < 97)), 'RTP 清單：10 款、預設都是原本的數字、上限 97', li.items);
   ok((await set('neon-city', 98)).code === 'rtp_max' && (await set('neon-city', 97.1)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 97% 一律拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
   ok((await bossOk('/game-rtp')).items.every((x) => x.target === null), '被拒絕的設定沒有存進去');
