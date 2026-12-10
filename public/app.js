@@ -54,7 +54,13 @@ function formData(form) {
 }
 async function submitting(btn, fn) {
   btn.disabled = true;
-  try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+  const form = btn.closest('form');
+  let box = form && form.querySelector('.formerr');
+  if (box) box.remove();
+  try { await fn(); } catch (e) {
+    toast(e.message, true);
+    if (form && btn.isConnected) { box = document.createElement('div'); box.className = 'formerr'; box.textContent = '沒有成功：' + e.message; btn.before(box); }
+  } finally { btn.disabled = false; }
 }
 
 // ---------- 登入 ----------
@@ -174,7 +180,7 @@ function itemHtml(it) {
       <div class="sub num">額度 ${fmt(it.balance)}${it.can_have_children ? ` · 線下額度 ${fmt(it.team_balance)} · 下線 ${it.children}` : ''}${it.has_share ? ` · 占成 ${it.share_pct}%` : ''}${it.code ? ` · 代號 ${esc(it.code)}` : ''}</div>
     </div>
     <div class="acts">
-      ${it.children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
+      ${it.can_have_children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
       <button class="btn sm" data-open="${it.id}">管理</button>
     </div></div>`;
 }
@@ -191,7 +197,7 @@ function tableHtml(items) {
       <td class="r num">${it.can_have_children ? it.children : '—'}</td>
       <td class="muted">${dt(it.last_login_at)}</td>
       <td class="acts-row">
-        ${it.children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
+        ${it.can_have_children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
         ${it.can_have_children ? `<button class="btn ghost sm" data-add="${it.id}">＋開${esc(['股東', '總代', '代理', '會員', '好友'][it.level])}</button>` : ''}
         ${it.can_bet ? `<button class="btn ghost sm" data-pv="${it.id}">前台</button>` : ''}
         <button class="btn sm" data-open="${it.id}">管理</button>
