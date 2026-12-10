@@ -6,12 +6,14 @@ import os from 'node:os';
 import { webcrypto } from 'node:crypto';
 import { RTP_STATS, govFor, govDraw } from '../lib/rtp.js';
 import { DS_MODS, DS_DRAW, DS_GAME_ID, DS_STATE0 } from '../lib/ds-engines.js';
-const GAME_ID = { neon: 'neon-city', ...DS_GAME_ID };
+import { SC_MODS, SC_GAME_ID, scTicket, scW } from '../lib/sc-engines.js';
+const GAME_ID = { neon: 'neon-city', ...DS_GAME_ID, ...SC_GAME_ID };
 
 const MAX_BET = 1000, MAX_BUY = 10000, MAX_PAYOUT = 850000; // 跟 functions/api/[[route]].js 的 LIMITS 一致
 // 模式清單：NEON 三種，加上 lib/ds-engines.js 裡每一款的主遊戲與每個購買選項
 const MODES = [['neon', 'base', 1], ['neon', 'buy5', 100], ['neon', 'buy6', 500]];
 for (const k of Object.keys(DS_DRAW)) { MODES.push([k, 'base', 1]); DS_MODS[k].BUYS.forEach((b, i) => MODES.push([k, 'buy' + i, b.x])); }
+for (const k of Object.keys(SC_MODS)) MODES.push([k, 'base', 1]); // 彩票：一張票當一局
 // 押到上限時，「贏分是押注的幾倍」超過這個數字就會超過單局派彩上限
 const capMult = (x) => (x === 1 ? MAX_PAYOUT / MAX_BET : MAX_PAYOUT / (MAX_BUY / x));
 // 主遊戲另外看押 500、300、200、100 點時的情況（押得越小，上限相對越高）；購買另外看花一半上限（5,000 點）時
@@ -27,6 +29,7 @@ async function makeRunner(game, mode) {
     const n = mode === 'buy6' ? 6 : 5;
     return mode === 'base' ? () => { E.seed((rng() * 4294967296) >>> 0); return E.roundBase(null).w / 100; } : () => { E.seed((rng() * 4294967296) >>> 0); return E.roundBuy(n, null).w / 100; };
   }
+  if (SC_MODS[game]) return () => scW(game, scTicket(game, rng, 'A000000-000'));
   const bought = mode === 'base' ? null : DS_MODS[game].BUYS[+mode.slice(3)], draw = DS_DRAW[game];
   if (DS_STATE0[game]) { // 有跨局進度的遊戲：每次從目前的進度開一局，被採用的那一局才把進度往前推（跟伺服器一樣）
     let st = DS_STATE0[game](), pend = null;

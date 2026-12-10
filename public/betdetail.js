@@ -23,6 +23,7 @@ const BUY_NAME = { 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財�
 export function modeName(x) {
   const d = x.detail || {};
   if (d.reels) return '測試老虎機';
+  if (d.tickets) return `彩票 ${d.tickets} 張`;
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -31,6 +32,7 @@ export function modeName(x) {
 export function summary(x) {
   const d = x.detail || {};
   if (d.reels) return d.reels.join(' ');
+  if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
 
@@ -214,13 +216,46 @@ function shSteps(round, bet) {
 }
 const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps };
 
+// ---- 彩票（刮刮樂）：一次購買一張注單，裡面每一張票各寫一段。u＝這款的獎金單位（票上的數字 × u ＝ 點數） ----
+const MJ = (k) => (/^[mps]\d$/.test(k) ? k[1] + { m: '萬', p: '筒', s: '條' }[k[0]] : { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' }[k] || k);
+const HAND = ['石頭', '布', '剪刀'], D4 = { p1: '頭獎', p2: '二獎', p3: '三獎', sp: '特別獎', co: '安慰獎' };
+const SC_LINES = {
+  // 財神金元寶：你的號碼對中任一個中獎號碼得該格獎金；金元寶 500；總和再乘 BONUS
+  g5: (T, u) => [`中獎號碼：${T.wins.join('、')}`, `你的號碼：${T.cells.map((c) => (c.ingot ? '金元寶' : c.num)).join('、')}`,
+    ...T.cells.filter((c) => c.win).map((c) => (c.ingot ? `刮到金元寶 +${fmt(c.prize * u)}` : `對中 ${c.num} +${fmt(c.prize * u)}`)), T.mult > 1 && T.total > 0 ? `BONUS ×${T.mult}` : ''],
+  // 招財貓：九格出現 3 個相同金額得該金額；金鈴鐺 300
+  g6: (T, u) => [`九格：${T.cells.map((c) => (c.bell ? '金鈴鐺' : fmt(c.amt * u))).join('、')}`, T.cells.some((c) => c.bell && c.win) ? '刮到金鈴鐺' : T.total > 0 ? `3 個 ${fmt(T.cells.find((c) => c.win).amt * u)}` : ''],
+  // 龍虎鬥：8 局，龍的點數大於虎就得該局獎金，龍珠加倍
+  g7: (T, u) => T.rounds.map((r, i) => `第 ${i + 1} 局　龍 ${r.d}：虎 ${r.t}${r.win ? `　贏 +${fmt(r.prize * (r.pearl ? 2 : 1) * u)}${r.pearl ? '（龍珠加倍）' : ''}` : ''}`),
+  // 麻將大四喜：遊戲一某一局的 2 張牌都在你的牌裡得該局獎金；「胡」1,000；遊戲二 3 個相同金額得該金額
+  g8: (T, u) => [`你的牌：${T.tiles.map(MJ).join(' ')}${T.hu ? ' 胡' : ''}`, T.hu ? `刮到「胡」 +${fmt(1000 * u)}` : '',
+    ...T.rounds.map((r, i) => `遊戲一第 ${i + 1} 局　${MJ(r.a)}、${MJ(r.b)}（${fmt(r.prize * u)}）${r.win ? '　中' : ''}`), `遊戲二：${T.a2.map((v) => fmt(v * u)).join('、')}${T.triple ? `　3 個 ${fmt(T.triple * u)}，中` : ''}`, T.mult > 1 && T.total > 0 ? `倍數 ×${T.mult}` : ''],
+  // 剪刀石頭布：5 排，你的手勢贏莊家得該排獎金；陶罐刮出金幣得該罐獎金
+  jackenpoy: (T, u) => [...T.rows.map((r, i) => `第 ${i + 1} 排　你 ${HAND[r.you]}：莊家 ${HAND[r.house]}${r.win ? `　贏 +${fmt(r.prize * u)}` : ''}`), ...T.pots.filter((x) => x.coin).map((x) => `陶罐刮到金幣 +${fmt(x.prize * u)}`)],
+  // 4D 即開：你的號碼跟任一開彩號碼完全相同得該獎項；三個生肖相同加得
+  instant4d: (T) => [`開彩：頭獎 ${T.draw.p1}、二獎 ${T.draw.p2}、三獎 ${T.draw.p3}；特別獎 ${T.draw.sp.join(' ')}；安慰獎 ${T.draw.co.join(' ')}`, `你的號碼：${T.you.map((y) => y.n + (y.tier ? `（中${D4[y.tier]}）` : '')).join('、')}`, T.zwin ? '生肖區三個相同，加得獎金' : ''],
+  // 幸運填字：用你的字母完整湊出 2 個以上單字中獎，依字數給獎再乘倍數
+  crossword: (T) => [`你的字母：${T.letters.join(' ')}`, T.total > 0 ? `湊出 ${T.nwords} 個單字：${(T.target || []).map((i) => (T.words[i] || [])[0]).filter(Boolean).join('、')}` : `湊出 ${T.nwords || 0} 個單字（要 2 個以上才中）`, T.mult > 1 && T.total > 0 ? `倍數 ×${T.mult}` : ''],
+};
+function scSteps(r) {
+  const u = r.unit || 1, f = SC_LINES[r.sc], out = []; let sum = 0, wins = 0;
+  for (const T of r.tickets || []) {
+    const w = T.total * u; sum += w; if (w > 0) wins++;
+    let lines = []; try { lines = f ? f(T, u).filter(Boolean) : []; } catch (e) { lines = []; }
+    out.push(`<div class="bstep hd">序號 ${esc(T.serial)}　${w > 0 ? `<b class="win">中 ${fmt(w)}</b>` : '<span class="muted">沒中</span>'}</div>` + lines.map((l) => `<div class="bstep">${esc(l)}</div>`).join(''));
+  }
+  out.push(`<div class="bstep fin">共 ${(r.tickets || []).length} 張，中 ${wins} 張，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
   const row = (k, v) => `<div class="brow"><span>${k}</span><span>${v}</span></div>`;
   let steps = '';
   try {
-    if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
+    if (r.tickets) steps = scSteps(r);
+    else if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
     else if (r.round && DS_STEPS[b.game_id]) steps = DS_STEPS[b.game_id](r.round, d.bet || b.stake);
     else if (r.round && r.round.steps) steps = g1Steps(r.round, d.bet || b.stake);
     else if (r.round && r.round.spins) steps = g2Steps(r.round, d.bet || b.stake);

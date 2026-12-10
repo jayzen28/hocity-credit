@@ -97,3 +97,18 @@ export { ENGINE, BUYS };
   console.log('shanghai', out.length);
 }
 
+// 彩票（刮刮樂）7 款：抽「票價、獎金表、出票」那一段（const PRICE 到「本號」之前），亂數改成可以從外面給；內嵌圖檔那一行太大、伺服器用不到，拿掉
+for (const dir of ['g5', 'g6', 'g7', 'g8', 'jackenpoy', 'instant4d', 'crossword']) {
+  const html = fs.readFileSync(`${root}/${dir}/index.html`, 'utf8');
+  const a = html.indexOf('const PRICE = '), b = html.indexOf('/* ---------- 本號', a);
+  if (a < 0 || b < 0) throw new Error(dir + ': 找不到票價或本號段');
+  const all = html.slice(a, b).split('\n'), lines = all.filter((l) => l.length <= 5000);
+  let body = lines.join('\n');
+  const n0 = body.length;
+  body = body.replace('const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;', 'let rng = Math.random; const rnd = () => rng();');
+  if (body.length === n0 || !/function generateTicket\(serial\)/.test(body)) throw new Error(dir + ': 出票寫法變了');
+  const out = `// 由 dopeslot/${dir}/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\n${all.length !== lines.length ? "const IMG = new Proxy({}, { get: () => '' }); // 圖檔在伺服器用不到\n" : ''}${body}\nfunction setRng(r) { rng = r; }\nexport { PRICE, UNIT, generateTicket, setRng };\n`;
+  fs.writeFileSync(`lib/engines/sc_${dir}.js`, out);
+  console.log('sc_' + dir, out.length);
+}
+
