@@ -45,7 +45,7 @@ function toast(msg, err) {
 }
 const openModal = (html) => { $sheet.innerHTML = '<button class="btn ghost sm close" data-close>關閉</button>' + html; $modal.classList.remove('hidden'); $sheet.scrollTop = 0; };
 const closeModal = () => $modal.classList.add('hidden');
-$modal.addEventListener('click', (e) => { if (e.target === $modal || e.target.dataset.close !== undefined) closeModal(); });
+$modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeModal(); }); // 點視窗外面不關，只能按「關閉」
 
 function formData(form) {
   const o = {};
