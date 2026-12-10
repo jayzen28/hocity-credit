@@ -26,6 +26,7 @@ export function modeName(x) {
   if (d.tickets) return `彩票 ${d.tickets} 張`;
   if (d.lt) return (LT_UNIT[d.lt] || ((n) => `${n} 期`))(d.n || 1);
   if (d.tb) return `押 ${d.n || 1} 門`;
+  if (d.bj) return d.n > 1 ? `分牌，共 ${d.n} 手` : '一手牌';
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -36,7 +37,7 @@ export function summary(x) {
   if (d.reels) return d.reels.join(' ');
   if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
   if (d.lt) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
-  if (d.tb) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
+  if (d.tb || d.bj) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
 
@@ -353,6 +354,30 @@ function tbSteps(r) {
   return out.join('');
 }
 
+// 21 點：荷官的牌、我每一手的牌與輸贏、邊注、保險、動作順序
+const bjTot = (cs) => { let t = 0, a = 0; for (const c of cs) { t += c.r === 0 ? 11 : Math.min(10, c.r + 1); if (c.r === 0) a++; } while (t > 21 && a) { t -= 10; a--; } return t; };
+const bjPts = (cs, split) => { const t = bjTot(cs); return cs.length === 2 && t === 21 && !split ? '<b>Blackjack</b>' : t > 21 ? `<b>${t}</b> 點（爆牌）` : `<b>${t}</b> 點`; };
+const BJ_PP = { perfect: '同花對子', colored: '同色對子', mixed: '混色對子' }, BJ_T3 = { suitedTrips: '同花三條', straightFlush: '同花順', trips: '三條', straight: '順子', flush: '同花' };
+const BJ_MOVE = { H: '要牌', S: '停牌', D: '加倍', P: '分牌', R: '投降', I1: '買保險', I0: '不買保險' };
+function bjSteps(r) {
+  const out = ['<div class="bstep hd">荷官的牌</div>', `<div class="bstep">${(r.dealer || []).map(tbCard).join(' ')}　＝ ${bjPts(r.dealer || [], false)}</div>`, '<div class="bstep hd">我的牌</div>'];
+  const hands = r.hands || []; let st = 0, pay = 0;
+  hands.forEach((h, i) => {
+    const tags = []; if (h.fs) tags.push('免費分牌'); if (h.doubled) tags.push(h.fd ? '免費加倍' : '加倍');
+    const res = h.code === 'bj' ? `<b class="win">Blackjack，派 ${fmt(h.w)}（含本金）</b>` : h.code === 'win' ? `<b class="win">贏${h.bonus ? `（21 點加碼 1 賠 ${h.bonus}）` : ''}，派 ${fmt(h.w)}${h.bet ? '（含本金）' : ''}</b>` : h.code === 'push' ? (h.p22 ? '荷官 22 點，和局' : '和局') + (h.bet ? '，退回本金' : '') : h.code === 'surrender' ? `投降，退回 ${fmt(h.w)}` : h.code === 'bust' ? '<span class="muted">爆牌，輸</span>' : '<span class="muted">輸</span>';
+    st += h.bet; pay += h.w || 0;
+    out.push(`<div class="bstep">${hands.length > 1 ? `第 ${i + 1} 手` : '主注'}　${h.cards.map(tbCard).join(' ')}　＝ ${bjPts(h.cards, h.split)}${tags.length ? '　' + tags.join('、') : ''}<br>押 ${fmt(h.bet)}　${res}</div>`);
+  });
+  const side = r.side || {};
+  if (r.pp) { const x = side.pp || {}; st += r.pp; pay += x.w || 0; out.push(`<div class="bstep">邊注 完美對子　押 ${fmt(r.pp)}　${x.kind ? `<b class="win">${BJ_PP[x.kind] || x.kind}，派 ${fmt(x.w)}（含本金）</b>` : '<span class="muted">沒中</span>'}</div>`); }
+  if (r.t3) { const x = side.t3 || {}; st += r.t3; pay += x.w || 0; out.push(`<div class="bstep">邊注 21+3　押 ${fmt(r.t3)}　${x.kind ? `<b class="win">${BJ_T3[x.kind] || x.kind}，派 ${fmt(x.w)}（含本金）</b>` : '<span class="muted">沒中</span>'}</div>`); }
+  if (r.ins) { st += r.ins; pay += r.ins_win || 0; out.push(`<div class="bstep">保險　押 ${fmt(r.ins)}　${r.ins_win ? `<b class="win">荷官 Blackjack，派 ${fmt(r.ins_win)}（含本金）</b>` : '<span class="muted">荷官沒有 Blackjack，輸</span>'}</div>`); }
+  if (r.log && r.log.length) out.push(`<div class="bstep muted">動作順序：${r.log.map((m) => BJ_MOVE[m] || m).join('、')}</div>`);
+  if (r.auto) out.push('<div class="bstep muted">這一局放太久沒打完，系統代為停牌結算。</div>');
+  out.push(`<div class="bstep fin">共押 ${fmt(Math.round(st * 100) / 100)} 點，派彩 <b>${fmt(Math.round(pay * 100) / 100)}</b> 點</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -362,6 +387,7 @@ export function detailHtml(b) {
     if (r.tickets) steps = scSteps(r);
     else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
     else if (r.tb && TB_OUT[r.tb]) steps = tbSteps(r);
+    else if (r.bj && r.hands) steps = bjSteps(r);
     else if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
     else if (r.round && DS_STEPS[b.game_id]) steps = DS_STEPS[b.game_id](r.round, d.bet || b.stake);
     else if (r.round && r.round.steps) steps = g1Steps(r.round, d.bet || b.stake);

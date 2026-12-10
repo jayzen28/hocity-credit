@@ -155,3 +155,13 @@ for (const dir of ['g5', 'g6', 'g7', 'g8', 'jackenpoy', 'instant4d', 'crossword'
   fs.writeFileSync('lib/engines/tb_logic.js', out);
   console.log('tb_logic', out.length);
 }
+
+// 21 點（Blackjack、Free Bet、Spanish 21）：引擎檔整份照抄，只把「補牌時抽亂數」改成可以從外面給（伺服器用加密亂數）
+{
+  const src = fs.readFileSync(`${root}/blackjack/engine.js`, 'utf8');
+  const a = 'export const HOUSE = { k: 0, rtp: 99.7 };', b = '&& Math.random() < HOUSE.k)';
+  if (!src.includes(a) || !src.includes(b) || !/export function result\(hand, dealer\)/.test(src)) throw new Error('blackjack/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/blackjack/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src.replace(a, 'export const HOUSE = { k: 0, rtp: 99.7, rand: Math.random };').replace(b, '&& HOUSE.rand() < HOUSE.k)')}`;
+  fs.writeFileSync('lib/engines/bj_engine.js', out);
+  console.log('bj_engine', out.length);
+}

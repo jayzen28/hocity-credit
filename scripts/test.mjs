@@ -467,7 +467,40 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
     ok(last.length === 2 && bd.bet_no && bd.stake === stake && bd.detail.tb && bd.detail.n === Object.keys(bets).length && bd.result.o && bd.result.pays && bd.game_name === name, name + '：一局一張注單，裡面有每一門押多少、開牌結果、派彩', { n: last.length, bd });
   }
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 25, '大廳有 25 款可以玩');
+// 21 點 3 款（Blackjack、Free Bet、西班牙）：發牌先扣注金，每個動作送伺服器，結束才派彩並寫一張注單
+{
+  await ge('/account/' + agId + '/credit', { amount: 5000, memo: '測 21 點' });
+  const bal = async () => (await ge('/account/' + agId)).account.balance;
+  for (const [gid, name, v, sides] of [['blackjack', 'Blackjack 21點', 'classic', true], ['free-bet-blackjack', 'Free Bet 21點', 'freebet', false], ['spanish-21', '西班牙 21點', 'spanish', false]]) {
+    const L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token };
+    const au = await rgs('/bj/auth', S), b0 = await bal();
+    const noRound = await rgs('/bj/act', { ...S, m: 'S' }), over = await rgs('/bj/deal', { ...S, main: 1001 }), sideBad = await rgs('/bj/deal', { ...S, main: 100, pp: sides ? 201 : 10 }), none = await rgs('/bj/deal', { ...S, pp: 10 });
+    ok(L.ok && /op_url=.*rgs%2Fbj/.test(L.url) && au.j.ok && au.j.variant === v && au.j.sides === sides && au.j.chips.join() === '10,50,100,500,1000' && au.j.min === 10 && au.j.max === 1000 && au.j.side_max === 200 && au.j.round === null && au.j.balance === b0
+      && noRound.j.error === 'ERR_VAL' && over.j.error === 'ERR_VAL' && sideBad.j.error === 'ERR_VAL' && none.j.error === 'ERR_VAL' && (await bal()) === b0, name + '：可以進遊戲；主注 10～1,000、邊注最多 200；沒有牌局就動作、超過上限、只押邊注都拒絕', { L, au: au.j, noRound: noRound.j, over: over.j, sideBad: sideBad.j, none: none.j });
+    // 打幾局：發牌後額度先少掉注金；牌局沒結束前拿不到暗牌；一律停牌打完
+    let good = true, bad = null, held = false, hidden = true, twice = true, n = 0;
+    for (let i = 0; i < 6; i++) {
+      const before = await bal(), bet = { main: 100, ...(sides && i % 2 ? { pp: 50, t3: 50 } : {}) }, cost = 100 + (bet.pp || 0) + (bet.t3 || 0);
+      let z = await rgs('/bj/deal', { ...S, ...bet, rid: 'deal-' + gid + i + '-' + Date.now() }); if (!z.j.ok) { good = false; bad = z.j; break; } n++;
+      let guard = 0;
+      while (z.j.round.phase !== 'done' && guard++ < 12) {
+        if (Math.abs((await bal()) - (before - z.j.round.held)) > 0.001) { good = false; bad = { why: 'held', r: z.j.round, before }; } else held = true;
+        if (z.j.round.dealer || JSON.stringify(z.j).includes('"deck"')) hidden = false;
+        if (i === 0 && guard === 1) { const again = await rgs('/bj/deal', { ...S, main: 100 }); if (again.j.error !== 'ERR_VAL') twice = false; }
+        z = z.j.round.phase === 'ins' ? await rgs('/bj/act', { ...S, m: 'I', yes: false, rid: 'i' + i + guard + Date.now() }) : await rgs('/bj/act', { ...S, m: 'S', rid: 's' + i + guard + Date.now() });
+        if (!z.j.ok) { good = false; bad = z.j; break; }
+      }
+      if (!z.j.ok) break;
+      const R = z.j.round, after = await bal();
+      if (!(R.phase === 'done' && R.dealer.length >= 2 && R.stake === cost && Math.abs(after - (before - R.stake + R.win)) < 0.001 && z.j.balance === after)) { good = false; bad = { why: 'end', R, before, after }; }
+    }
+    const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = last.length ? (await ag('/bet/' + last[0].id)).bet : null;
+    ok(good && held && hidden && twice && n === 6 && last.length === 6 && bd.bet_no && bd.detail.bj === v && bd.result.dealer.length >= 2 && bd.result.hands.length >= 1 && bd.result.hands[0].cards.length >= 2 && Array.isArray(bd.result.log) && bd.game_name === name && (await rgs('/bj/auth', S)).j.round === null,
+      name + '：打 6 局，發牌先扣注金、結束前看不到暗牌、上一局沒打完不能再發；結束後額度＝扣注金＋派彩，一局一張注單（有荷官與每一手的牌）', { good, held, hidden, twice, n, len: last.length, bad, bd });
+  }
+  ok((await ge('/bj/sweep', { idle: 0 })).code === 'forbidden', '代為停牌結算只有大股東能手動執行');
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 28, '大廳有 28 款可以玩');
 
 
 // 遊戲開關（維護）
@@ -475,7 +508,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 25, '大廳有 25
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 27 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋25 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 30 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋28 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
