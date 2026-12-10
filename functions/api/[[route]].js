@@ -722,7 +722,7 @@ route('GET', '/bet/(\\d+)', async (ctx) => {
   let replay = null;
   if (b.game_id === 'neon-city' && result && result.events) {
     const g = GAMES.find((x) => x.id === 'neon-city'), u = new URL(g.url);
-    for (const [k, v] of Object.entries({ replay: 'true', rgs_url: ctx.url.host + '/api/rgs', game: 'neon-city', version: '1', mode: det.mode || 'base', event: b.round_id, amount: String(Math.round((det.bet || b.stake) * RGS_MONEY)), lang: 'zh', currency: '點' })) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ replay: 'true', rgs_url: ctx.url.host + '/api/rgs', game: 'neon-city', version: '1', mode: det.mode || 'base', event: b.round_id, amount: String(Math.round((det.bet || b.stake) * RGS_MONEY)), lang: 'zh-TW', currency: '點' })) u.searchParams.set(k, v);
     replay = u.toString();
   }
   // 玩家看自己的注單不顯示 IP／裝置；上線查帳才看得到
@@ -825,7 +825,7 @@ route('POST', '/game/launch', async (ctx) => {
   u.searchParams.set('sessionID', token);
   if (LIVE_GAMES[g.id].ds) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/ds');
   else u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
-  u.searchParams.set('lang', 'zh');
+  u.searchParams.set('lang', 'zh-TW'); // NEON CITY 看到 zh-TW 才顯示繁中；財神補庫、夜市大亨本來就是中文
   u.searchParams.set('currency', '點');
   return json({ ok: true, url: u.toString(), token, game_id: g.id, name: LIVE_GAMES[g.id].name });
 });
@@ -877,7 +877,7 @@ async function rgsHandle(ctx, url, p, method) {
       return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: allowedBets(RGS_BETS).map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
     }
     if (p === '/wallet/play') {
-      if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', 'betting paused', 400);
+      if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
       const B = Number(b.amount) / RGS_MONEY;
       if (!allowedBets(RGS_BETS).includes(B)) return rgsErr(req, 'ERR_VAL', 'bad amount', 400);
       const mode = String(b.mode || 'base'), x = mode === 'buy6' ? 500 : mode === 'buy5' ? 100 : mode === 'base' ? 1 : 0;
