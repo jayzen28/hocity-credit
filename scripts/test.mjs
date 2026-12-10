@@ -139,7 +139,7 @@ r = await mb('/report?parent=' + shId);
 ok(!r.ok, '看不到上線的報表', r);
 
 // NEON CITY（RGS 接口，伺服器算結果）
-r = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+r = await ag('/game/launch', { game_id: 'super-777' });
 ok(!r.ok && r.code === 'not_live', '還沒接的遊戲不能開', r);
 r = await ge('/game/launch', { game_id: 'neon-city' });
 ok(!r.ok, '總代不能開遊戲', r);
