@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   balance     INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), -- 手上的額度（還沒分給下線、還沒輸掉的）
   share_pct   REAL    NOT NULL DEFAULT 0 CHECK (share_pct BETWEEN 0 AND 100), -- 累計占成（上線設）
   unit_value  REAL,                                 -- 幣值：只設在股東上，下線沿用
+  code        TEXT    UNIQUE COLLATE NOCASE,        -- 股東代號（2 碼英數），線下帳號一律以此開頭
+  currency    TEXT,                                 -- 幣別：只設在股東上
+  ip_lock     INTEGER NOT NULL DEFAULT 0,           -- 1 = 線下只能從 ip_countries 的國家登入（只設在股東上）
+  ip_countries TEXT  NOT NULL DEFAULT '',           -- 例：TW,HK
   note        TEXT    NOT NULL DEFAULT '',
   created_by  INTEGER,
   created_at  INTEGER NOT NULL,

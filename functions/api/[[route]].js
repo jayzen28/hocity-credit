@@ -4,7 +4,9 @@ import {
   json, fail, HttpError, readJson, now, randomHex, hashPassword, safeEqual,
   getCookie, sessionCookie, clientIp, COOKIE, SESSION_TTL,
   LEVELS, LV, canBet, canHaveChildren, hasShare, STATUS, GAME_CATS, USERNAME_RE,
+  CURRENCIES, CODE_RE, COUNTRY_RE, clientCountry,
 } from '../../lib/util.js';
+import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -34,7 +36,7 @@ const ROUTES = [];
 const route = (method, pattern, fn) => ROUTES.push({ method, re: new RegExp('^' + pattern + '$'), fn });
 
 // ============ 共用 ============
-const ACC_COLS = 'id, parent_id, level, path, username, nickname, status, balance, share_pct, unit_value, note, must_change_pw, created_at, last_login_at';
+const ACC_COLS = 'id, parent_id, level, path, username, nickname, status, balance, share_pct, unit_value, code, currency, ip_lock, ip_countries, note, must_change_pw, created_at, last_login_at';
 
 async function getAccount(db, id) {
   return db.prepare(`SELECT ${ACC_COLS} FROM accounts WHERE id = ?`).bind(id).first();
@@ -55,13 +57,31 @@ async function effectiveStatus(db, acc) {
   return 'active';
 }
 
-// 幣值：沿用所屬股東的設定
-async function unitValueOf(db, acc) {
+// 所屬股東（大股東回傳 null）：代號、幣別、幣值、IP 綁定都沿用股東的設定
+async function shareholderOf(db, acc) {
   if (acc.level === LV.BOSS) return null;
-  const sid = pathIds(acc)[1];
-  if (sid === acc.id) return acc.unit_value;
-  const s = await db.prepare('SELECT unit_value FROM accounts WHERE id = ?').bind(sid).first();
-  return s ? s.unit_value : null;
+  if (acc.level === LV.SHAREHOLDER) return acc;
+  return getAccount(db, pathIds(acc)[1]);
+}
+
+async function lineInfo(db, acc) {
+  const sh = await shareholderOf(db, acc);
+  if (!sh) return null;
+  return {
+    shareholder_id: sh.id, code: sh.code, currency: sh.currency,
+    currency_name: (CURRENCIES.find((c) => c.id === sh.currency) || {}).name || sh.currency,
+    unit_value: sh.unit_value, ip_lock: !!sh.ip_lock, ip_countries: sh.ip_countries,
+  };
+}
+
+// 股東開了 IP 綁定時，整條線只能從指定國家連線（大股東不受限）
+async function checkCountry(db, acc, request) {
+  const info = await lineInfo(db, acc);
+  if (!info || !info.ip_lock) return;
+  const c = clientCountry(request);
+  if (!c) return; // 本機開發沒有國家資訊
+  const allow = info.ip_countries.split(',').map((x) => x.trim()).filter(Boolean);
+  if (allow.length && !allow.includes(c)) throw new HttpError(`此帳號不開放從目前所在地區（${c}）登入`, 403, 'country_blocked');
 }
 
 async function ratesOf(db, id) {
@@ -91,6 +111,7 @@ async function requireLogin(ctx) {
   if (!me) throw new HttpError('請先登入', 401, 'unauthorized');
   const eff = await effectiveStatus(ctx.db, me);
   if (eff === 'frozen' || eff === 'disabled') throw new HttpError('帳號已' + STATUS[eff] + '，請聯絡上線', 403, 'locked');
+  await checkCountry(ctx.db, me, ctx.request);
   me.eff_status = eff;
   me.token = token;
   return me;
@@ -103,11 +124,11 @@ async function requireInMyLine(db, me, id) {
   return t;
 }
 
-// 目標必須是我的直屬下線（額度、占成、退水、密碼只有直屬上線能改）
-async function requireDirectChild(db, me, id) {
+// 管理線下帳號：任何上線都能改（大股東可改全部）。額度、占成、退水的上限一律以「目標的直屬上線」為準
+async function requireManaged(db, me, id) {
   const t = await requireInMyLine(db, me, id);
-  if (t.parent_id !== me.id) throw new HttpError('只有直屬上線能修改這一項', 403, 'not_direct');
-  return t;
+  const parent = t.parent_id === me.id ? me : await getAccount(db, t.parent_id);
+  return { t, parent };
 }
 
 function requireActive(me) {
@@ -136,7 +157,7 @@ function publicAccount(a) {
   return {
     id: a.id, parent_id: a.parent_id, level: a.level, level_name: LEVELS[a.level],
     username: a.username, nickname: a.nickname, status: a.status, status_name: STATUS[a.status],
-    balance: a.balance, share_pct: a.share_pct, unit_value: a.unit_value, note: a.note,
+    balance: a.balance, share_pct: a.share_pct, unit_value: a.unit_value, code: a.code, currency: a.currency, note: a.note,
     can_bet: canBet(a.level), can_have_children: canHaveChildren(a.level), has_share: hasShare(a.level),
     created_at: a.created_at, last_login_at: a.last_login_at,
   };
@@ -163,6 +184,7 @@ route('POST', '/login', async (ctx) => {
   if (!ok) { await loginFailed(ctx.db, key); throw new HttpError('帳號或密碼錯誤', 401, 'bad_login'); }
   const eff = await effectiveStatus(ctx.db, acc);
   if (eff === 'frozen' || eff === 'disabled') throw new HttpError('帳號已' + STATUS[eff] + '，請聯絡上線', 403, 'locked');
+  await checkCountry(ctx.db, acc, ctx.request);
   const token = randomHex(32);
   const ip = clientIp(ctx.request);
   await ctx.db.batch([
@@ -188,7 +210,7 @@ route('GET', '/me', async (ctx) => {
     account: publicAccount(me),
     eff_status: me.eff_status,
     must_change_pw: !!me.must_change_pw,
-    unit_value: await unitValueOf(ctx.db, me),
+    line: await lineInfo(ctx.db, me),
     rates: me.level === LV.BOSS ? null : await ratesOf(ctx.db, me.id),
     children: agg.n,
     children_balance: agg.given,
@@ -248,120 +270,162 @@ route('GET', '/downline', async (ctx) => {
 
 route('GET', '/account/(\\d+)', async (ctx) => {
   const me = await requireLogin(ctx);
-  const t = await requireInMyLine(ctx.db, me, ctx.params[0]);
+  const { t, parent } = await requireManaged(ctx.db, me, ctx.params[0]);
   return json({
     ok: true,
     account: publicAccount(t),
     direct: t.parent_id === me.id,
+    parent: { id: parent.id, username: parent.username, level_name: LEVELS[parent.level], balance: parent.balance },
     rates: await ratesOf(ctx.db, t.id),
-    unit_value: await unitValueOf(ctx.db, t),
-    caps: t.parent_id === me.id ? await capsOf(ctx.db, me) : null,
+    line: await lineInfo(ctx.db, t),
+    caps: await capsOf(ctx.db, parent),
+    child_level_name: canHaveChildren(t.level) ? LEVELS[t.level + 1] : null,
   });
 });
 
-// 開新帳號：只能開自己的下一層
+// 股東的代號、幣別、幣值、IP 綁定（開股東與改股東共用）
+function readShareholderFields(b, isCreate) {
+  const out = {};
+  if (isCreate) {
+    const code = String(b.code || '').trim().toLowerCase();
+    if (!CODE_RE.test(code)) throw new HttpError('股東代號要 2 碼英文或數字');
+    out.code = code;
+  }
+  if (isCreate || b.currency !== undefined) {
+    const cur = CURRENCIES.find((c) => c.id === b.currency);
+    if (!cur) throw new HttpError('請選擇幣別');
+    out.currency = cur.id;
+  }
+  if (isCreate || b.unit_value !== undefined) {
+    const u = Number(b.unit_value);
+    if (!Number.isFinite(u) || u <= 0) throw new HttpError('請設定幣值（1 點 = 多少' + (CURRENCIES.find((c) => c.id === (out.currency || b.currency)) || { name: '錢' }).name + '）');
+    out.unit_value = u;
+  }
+  if (isCreate || b.ip_lock !== undefined) out.ip_lock = b.ip_lock ? 1 : 0;
+  if (isCreate || b.ip_countries !== undefined) {
+    let list = String(b.ip_countries ?? '').toUpperCase().split(/[,\s]+/).filter(Boolean);
+    if (!list.length && out.currency) list = [(CURRENCIES.find((c) => c.id === out.currency) || {}).country].filter(Boolean);
+    for (const c of list) if (!COUNTRY_RE.test(c)) throw new HttpError('國家代碼要 2 碼英文，例如 TW');
+    out.ip_countries = [...new Set(list)].join(',');
+  }
+  if (out.ip_lock && !out.ip_countries && b.ip_countries === undefined && !isCreate) { /* 沿用原設定 */ }
+  return out;
+}
+
+// 開新帳號：預設開在自己底下；上線也可以替線下任何一個帳號開下一層（代開）
 route('POST', '/account', async (ctx) => {
   const me = await requireLogin(ctx);
   requireActive(me);
   if (me.eff_status !== 'active') throw new HttpError('帳號停押中，不能開新帳號', 403);
-  if (!canHaveChildren(me.level)) throw new HttpError(LEVELS[me.level] + '不能再開下線', 403);
   const b = await readJson(ctx.request);
+  const parent = b.parent_id && Number(b.parent_id) !== me.id ? await requireInMyLine(ctx.db, me, b.parent_id) : me;
+  if (!canHaveChildren(parent.level)) throw new HttpError(LEVELS[parent.level] + '不能再開下線', 403);
+  if (parent.id !== me.id && (await effectiveStatus(ctx.db, parent)) !== 'active') throw new HttpError('上線帳號不是正常狀態，不能開下線', 403);
+  const level = parent.level + 1;
   const username = String(b.username || '').trim();
   if (!USERNAME_RE.test(username)) throw new HttpError('帳號要 4～20 碼英文、數字或底線');
+  let sh = {};
+  if (level === LV.SHAREHOLDER) {
+    sh = readShareholderFields(b, true);
+    if (await ctx.db.prepare('SELECT id FROM accounts WHERE code = ?').bind(sh.code).first()) throw new HttpError(`股東代號 ${sh.code} 已經用過了`);
+    if (!username.toLowerCase().startsWith(sh.code)) throw new HttpError(`股東帳號要用代號 ${sh.code} 開頭`);
+  } else {
+    const info = await lineInfo(ctx.db, parent);
+    if (info && info.code && !username.toLowerCase().startsWith(info.code.toLowerCase())) throw new HttpError(`這條線的帳號要用代號 ${info.code} 開頭`);
+  }
   checkPassword(b.password);
-  const level = me.level + 1;
-  const caps = await capsOf(ctx.db, me);
+  const caps = await capsOf(ctx.db, parent);
   const share = hasShare(level) ? toPct(b.share_pct ?? 0, '占成') : 0;
-  if (share > caps.share) throw new HttpError(`占成不能超過你自己的 ${caps.share}%`);
+  if (share > caps.share) throw new HttpError(`占成不能超過上線 ${parent.username} 的 ${caps.share}%`);
   const rates = {};
   for (const c of GAME_CATS) {
     const v = toPct((b.rates || {})[c.id] ?? 0, c.name + '退水');
-    if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過你自己的 ${caps.rates[c.id]}%`);
+    if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過上線 ${parent.username} 的 ${caps.rates[c.id]}%`);
     rates[c.id] = v;
   }
   const credit = toInt(b.credit ?? 0, '額度');
   if (credit < 0) throw new HttpError('額度不能是負數');
-  if (credit > me.balance) throw new HttpError(`額度不足，你目前可分配 ${me.balance}`);
-  let unit = null;
-  if (level === LV.SHAREHOLDER) {
-    unit = Number(b.unit_value);
-    if (!Number.isFinite(unit) || unit <= 0) throw new HttpError('請設定這個股東的幣值（1 點 = 多少錢）');
-  }
-  const exists = await ctx.db.prepare('SELECT id FROM accounts WHERE username = ?').bind(username).first();
-  if (exists) throw new HttpError('這個帳號已經有人用了');
+  if (credit > parent.balance) throw new HttpError(`額度不足，${parent.username} 目前可分配 ${parent.balance}`);
+  if (await ctx.db.prepare('SELECT id FROM accounts WHERE username = ?').bind(username).first()) throw new HttpError('這個帳號已經有人用了');
 
   const salt = randomHex(16);
   const hash = await hashPassword(String(b.password), salt);
-  const ins = await ctx.db.prepare(`INSERT INTO accounts (parent_id, level, path, username, nickname, pass_hash, pass_salt, share_pct, unit_value, note, created_by, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(me.id, level, '', username, String(b.nickname || '').slice(0, 30), hash, salt, share, unit, String(b.note || '').slice(0, 200), me.id, now()).run();
+  const ins = await ctx.db.prepare(`INSERT INTO accounts (parent_id, level, path, username, nickname, pass_hash, pass_salt, share_pct,
+      unit_value, code, currency, ip_lock, ip_countries, note, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(parent.id, level, '', username, String(b.nickname || '').slice(0, 30), hash, salt, share,
+      sh.unit_value ?? null, sh.code ?? null, sh.currency ?? null, sh.ip_lock ?? 0, sh.ip_countries ?? '',
+      String(b.note || '').slice(0, 200), me.id, now()).run();
   const id = ins.meta.last_row_id;
-  const stmts = [ctx.db.prepare('UPDATE accounts SET path = ? WHERE id = ?').bind(me.path + id + '/', id)];
+  const stmts = [ctx.db.prepare('UPDATE accounts SET path = ? WHERE id = ?').bind(parent.path + id + '/', id)];
   for (const c of GAME_CATS) stmts.push(ctx.db.prepare('INSERT INTO rebate_rates (account_id, cat, pct) VALUES (?,?,?)').bind(id, c.id, rates[c.id]));
   await ctx.db.batch(stmts);
-  if (credit > 0) await moveCredit(ctx, me, id, credit, '開帳號給額度');
-  await opLog(ctx, me, id, 'create_account', { username, level: LEVELS[level], share, rates, credit, unit_value: unit });
+  if (credit > 0) await moveCredit(ctx, me, parent.id, id, credit, '開帳號給額度');
+  await opLog(ctx, me, id, 'create_account', { username, level: LEVELS[level], parent: parent.username, share, rates, credit, ...sh });
   return json({ ok: true, id });
 });
 
-// 給／收回額度：amount > 0 給下線，amount < 0 收回（只能收回下線手上還沒用掉的）
-async function moveCredit(ctx, me, childId, amount, memo) {
+// 給／收回額度：amount > 0 由直屬上線給下線，amount < 0 收回到直屬上線（只能收回下線手上還沒用掉的）
+async function moveCredit(ctx, operator, parentId, childId, amount, memo) {
   const db = ctx.db;
   const t = now();
-  const from = amount > 0 ? me.id : childId;
-  const to = amount > 0 ? childId : me.id;
+  const from = amount > 0 ? parentId : childId;
+  const to = amount > 0 ? childId : parentId;
   const amt = Math.abs(amount);
   // 餘額有 CHECK (balance >= 0)，不夠就整批失敗回滾
   await db.batch([
     db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').bind(amt, from),
     db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').bind(amt, to),
     db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, counterpart, operator_id, memo, created_at)
-      SELECT id, ?, ?, balance, ?, ?, ?, ? FROM accounts WHERE id = ?`).bind(amount > 0 ? 'give' : 'return', -amt, to, me.id, memo, t, from),
+      SELECT id, ?, ?, balance, ?, ?, ?, ? FROM accounts WHERE id = ?`).bind(amount > 0 ? 'give' : 'return', -amt, to, operator.id, memo, t, from),
     db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, counterpart, operator_id, memo, created_at)
-      SELECT id, ?, ?, balance, ?, ?, ?, ? FROM accounts WHERE id = ?`).bind(amount > 0 ? 'receive' : 'take', amt, from, me.id, memo, t, to),
+      SELECT id, ?, ?, balance, ?, ?, ?, ? FROM accounts WHERE id = ?`).bind(amount > 0 ? 'receive' : 'take', amt, from, operator.id, memo, t, to),
   ]);
 }
 
 route('POST', '/account/(\\d+)/credit', async (ctx) => {
   const me = await requireLogin(ctx);
   requireActive(me);
-  const t = await requireDirectChild(ctx.db, me, ctx.params[0]);
+  const { t, parent } = await requireManaged(ctx.db, me, ctx.params[0]);
   const b = await readJson(ctx.request);
   const amount = toInt(b.amount, '金額');
   if (amount === 0) throw new HttpError('金額不能是 0');
-  if (amount > 0 && amount > me.balance) throw new HttpError(`額度不足，你目前可分配 ${me.balance}`);
+  if (amount > 0 && amount > parent.balance) throw new HttpError(`額度不足，${parent.username} 目前可分配 ${parent.balance}`);
   if (amount < 0 && -amount > t.balance) throw new HttpError(`最多只能收回 ${t.balance}（下線手上還沒分出去、還沒用掉的額度）`);
   const memo = String(b.memo || '').slice(0, 100);
-  await moveCredit(ctx, me, t.id, amount, memo);
-  await opLog(ctx, me, t.id, amount > 0 ? 'give_credit' : 'take_credit', { amount, memo });
+  await moveCredit(ctx, me, parent.id, t.id, amount, memo);
+  await opLog(ctx, me, t.id, amount > 0 ? 'give_credit' : 'take_credit', { amount, parent: parent.username, memo });
   const fresh = await getAccount(ctx.db, t.id);
-  const mine = await getAccount(ctx.db, me.id);
-  return json({ ok: true, balance: fresh.balance, my_balance: mine.balance });
+  const p2 = await getAccount(ctx.db, parent.id);
+  return json({ ok: true, balance: fresh.balance, parent_balance: p2.balance });
 });
 
-// 修改直屬下線的設定
+// 修改線下帳號的設定（上限以它的直屬上線為準）
 route('POST', '/account/(\\d+)/settings', async (ctx) => {
   const me = await requireLogin(ctx);
   requireActive(me);
-  const t = await requireDirectChild(ctx.db, me, ctx.params[0]);
+  const { t, parent } = await requireManaged(ctx.db, me, ctx.params[0]);
   const b = await readJson(ctx.request);
-  const caps = await capsOf(ctx.db, me);
+  const caps = await capsOf(ctx.db, parent);
   const changes = {};
   const stmts = [];
 
-  if (b.nickname !== undefined) { changes.nickname = String(b.nickname).slice(0, 30); }
-  if (b.note !== undefined) { changes.note = String(b.note).slice(0, 200); }
+  if (b.nickname !== undefined) changes.nickname = String(b.nickname).slice(0, 30);
+  if (b.note !== undefined) changes.note = String(b.note).slice(0, 200);
   if (b.share_pct !== undefined && hasShare(t.level)) {
     const s = toPct(b.share_pct, '占成');
-    if (s > caps.share) throw new HttpError(`占成不能超過你自己的 ${caps.share}%`);
+    if (s > caps.share) throw new HttpError(`占成不能超過上線 ${parent.username} 的 ${caps.share}%`);
     const maxChild = await ctx.db.prepare('SELECT MAX(share_pct) AS m FROM accounts WHERE parent_id = ?').bind(t.id).first();
     if (maxChild.m !== null && s < maxChild.m) throw new HttpError(`這個帳號的下線占成最高是 ${maxChild.m}%，不能調到比它低`);
     changes.share_pct = s;
   }
-  if (b.unit_value !== undefined && t.level === LV.SHAREHOLDER) {
-    const u = Number(b.unit_value);
-    if (!Number.isFinite(u) || u <= 0) throw new HttpError('幣值要大於 0');
-    changes.unit_value = u;
+  if (t.level === LV.SHAREHOLDER) {
+    const f = {};
+    for (const k of ['currency', 'unit_value', 'ip_lock', 'ip_countries']) if (b[k] !== undefined) f[k] = b[k];
+    if (Object.keys(f).length) {
+      if (f.currency === undefined) f.currency = t.currency;
+      Object.assign(changes, readShareholderFields(f, false));
+    }
   }
   const cols = Object.keys(changes);
   if (cols.length) stmts.push(ctx.db.prepare(`UPDATE accounts SET ${cols.map((c) => c + ' = ?').join(', ')} WHERE id = ?`).bind(...cols.map((c) => changes[c]), t.id));
@@ -371,7 +435,7 @@ route('POST', '/account/(\\d+)/settings', async (ctx) => {
     for (const c of GAME_CATS) {
       if (b.rates[c.id] === undefined) continue;
       const v = toPct(b.rates[c.id], c.name + '退水');
-      if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過你自己的 ${caps.rates[c.id]}%`);
+      if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過上線 ${parent.username} 的 ${caps.rates[c.id]}%`);
       const mc = await ctx.db.prepare(`SELECT MAX(r.pct) AS m FROM rebate_rates r JOIN accounts a ON a.id = r.account_id WHERE a.parent_id = ? AND r.cat = ?`).bind(t.id, c.id).first();
       if (mc.m !== null && v < mc.m) throw new HttpError(`這個帳號的下線${c.name}退水最高是 ${mc.m}%，不能調到比它低`);
       newRates[c.id] = v;
@@ -401,11 +465,11 @@ route('POST', '/account/(\\d+)/status', async (ctx) => {
   return json({ ok: true });
 });
 
-// 重設下線密碼（直屬上線）
+// 重設線下密碼（任何上線）
 route('POST', '/account/(\\d+)/password', async (ctx) => {
   const me = await requireLogin(ctx);
   requireActive(me);
-  const t = await requireDirectChild(ctx.db, me, ctx.params[0]);
+  const { t } = await requireManaged(ctx.db, me, ctx.params[0]);
   const { password } = await readJson(ctx.request);
   checkPassword(password);
   const salt = randomHex(16);
@@ -415,6 +479,48 @@ route('POST', '/account/(\\d+)/password', async (ctx) => {
   ]);
   await opLog(ctx, me, t.id, 'reset_password', {});
   return json({ ok: true });
+});
+
+// 遊戲大廳（能下注的帳號）；上線可以預覽線下任何能下注帳號看到的前台
+async function lobbyFor(db, acc) {
+  return {
+    ok: true,
+    account: publicAccount(acc),
+    eff_status: await effectiveStatus(db, acc),
+    line: await lineInfo(db, acc),
+    cats: LOBBY_CATS,
+    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile })),
+  };
+}
+
+route('GET', '/lobby', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (!canBet(me.level)) throw new HttpError(LEVELS[me.level] + '帳號不能下注', 403);
+  return json(await lobbyFor(ctx.db, me));
+});
+
+route('GET', '/account/(\\d+)/preview', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const t = await requireInMyLine(ctx.db, me, ctx.params[0]);
+  if (!canBet(t.level)) throw new HttpError(LEVELS[t.level] + '沒有前台，請選代理、會員或好友', 400);
+  await opLog(ctx, me, t.id, 'preview_lobby', {});
+  return json({ ...(await lobbyFor(ctx.db, t)), preview: true });
+});
+
+// 開帳號前用：取得某個上線的資訊（代號、上限、可分配額度）
+route('GET', '/account/(\\d+)/new-child', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const p = Number(ctx.params[0]) === me.id ? me : await requireInMyLine(ctx.db, me, ctx.params[0]);
+  if (!canHaveChildren(p.level)) throw new HttpError(LEVELS[p.level] + '不能再開下線', 400);
+  return json({
+    ok: true,
+    parent: publicAccount(p),
+    child_level: p.level + 1,
+    child_level_name: LEVELS[p.level + 1],
+    line: await lineInfo(ctx.db, p),
+    caps: await capsOf(ctx.db, p),
+    currencies: CURRENCIES,
+  });
 });
 
 // 額度紀錄（自己或線下任何帳號）
