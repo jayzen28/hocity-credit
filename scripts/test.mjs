@@ -237,6 +237,22 @@ ok(mbAll.ok && mbAll.summary.n > myb.summary.n && mbAll.items.every((x) => x.use
 myb = await ag('/bets?mine=1&game=super-777');
 ok(myb.ok && myb.summary.n === 0, '沒玩過的遊戲注單是空的', myb.summary);
 
+// 單一登入：同帳號在別處登入，舊登入和舊的遊戲憑證都失效；登出也讓遊戲憑證失效
+const Lk = await ag('/game/launch', { game_id: 'neon-city' });
+const ag2 = await loginAs(agMe.account.username, 'Pass12345');
+ok((await ag2('/me')).ok, '同帳號第二個裝置登入成功');
+r = await ag('/me');
+ok(!r.ok && r.code === 'unauthorized', '舊裝置被踢出（要重新登入）', r);
+g = await rgs('/wallet/authenticate', { sessionID: Lk.token });
+ok(g.j.error === 'ERR_IS', '舊裝置開著的遊戲不能再下注', g.j);
+const Lk2 = await ag2('/game/launch', { game_id: 'neon-city' });
+g = await rgs('/wallet/authenticate', { sessionID: Lk2.token });
+ok(g.status === 200, '新裝置可以開遊戲', g.j);
+await ag2('/logout', {});
+g = await rgs('/wallet/authenticate', { sessionID: Lk2.token });
+ok(g.j.error === 'ERR_IS', '登出後遊戲憑證失效', g.j);
+ok((await bossOk('/me')).ok && (await ge('/me')).ok, '別的帳號不受影響');
+
 // 下線列表、紀錄
 const dl = await bossOk('/downline?parent=' + geId);
 ok(dl.ok && dl.items.length === 1 && dl.crumbs.length === 3, '往下點下線與麵包屑', dl.crumbs);

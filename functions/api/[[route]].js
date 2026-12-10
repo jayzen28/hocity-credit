@@ -198,8 +198,11 @@ route('POST', '/login', async (ctx) => {
   await checkCountry(ctx.db, acc, ctx.request);
   const token = randomHex(32);
   const ip = clientIp(ctx.request);
+  // 單一登入（Jay 2026-12-10）：新登入成功就把這個帳號其他裝置的登入和開著的遊戲都作廢
   await ctx.db.batch([
     ctx.db.prepare('DELETE FROM login_fail WHERE key = ?').bind(key),
+    ctx.db.prepare('DELETE FROM sessions WHERE account_id = ?').bind(acc.id),
+    ctx.db.prepare('DELETE FROM game_sessions WHERE account_id = ?').bind(acc.id),
     ctx.db.prepare('INSERT INTO sessions (token, account_id, created_at, expires_at) VALUES (?,?,?,?)').bind(token, acc.id, now(), now() + SESSION_TTL),
     ctx.db.prepare('UPDATE accounts SET last_login_at = ?, last_ip = ? WHERE id = ?').bind(now(), ip, acc.id),
     ctx.db.prepare('INSERT INTO login_log (account_id, ip, ua, created_at) VALUES (?,?,?,?)').bind(acc.id, ip, (ctx.request.headers.get('user-agent') || '').slice(0, 200), now()),
@@ -209,7 +212,14 @@ route('POST', '/login', async (ctx) => {
 
 route('POST', '/logout', async (ctx) => {
   const token = getCookie(ctx.request, COOKIE);
-  if (token) await ctx.db.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+  if (token) {
+    // 登出時，這個帳號開著的遊戲分頁也一起失效
+    const ses = await ctx.db.prepare('SELECT account_id FROM sessions WHERE token = ?').bind(token).first();
+    await ctx.db.batch([
+      ctx.db.prepare('DELETE FROM sessions WHERE token = ?').bind(token),
+      ...(ses ? [ctx.db.prepare('DELETE FROM game_sessions WHERE account_id = ?').bind(ses.account_id)] : []),
+    ]);
+  }
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
 });
 
@@ -241,6 +251,7 @@ route('POST', '/me/password', async (ctx) => {
   await ctx.db.batch([
     ctx.db.prepare('UPDATE accounts SET pass_hash = ?, pass_salt = ?, must_change_pw = 0 WHERE id = ?').bind(await hashPassword(String(new_password), salt), salt, me.id),
     ctx.db.prepare('DELETE FROM sessions WHERE account_id = ? AND token <> ?').bind(me.id, token),
+    ctx.db.prepare('DELETE FROM game_sessions WHERE account_id = ?').bind(me.id),
   ]);
   await opLog(ctx, me, me.id, 'change_password', {});
   return json({ ok: true });
@@ -487,6 +498,7 @@ route('POST', '/account/(\\d+)/password', async (ctx) => {
   await ctx.db.batch([
     ctx.db.prepare('UPDATE accounts SET pass_hash = ?, pass_salt = ?, must_change_pw = 1 WHERE id = ?').bind(await hashPassword(String(password), salt), salt, t.id),
     ctx.db.prepare('DELETE FROM sessions WHERE account_id = ?').bind(t.id),
+    ctx.db.prepare('DELETE FROM game_sessions WHERE account_id = ?').bind(t.id),
   ]);
   await opLog(ctx, me, t.id, 'reset_password', {});
   return json({ ok: true });

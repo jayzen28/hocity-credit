@@ -56,7 +56,7 @@ function kill(msg) {
 async function check() {
   if (dead || !token || document.visibilityState !== 'visible') return;
   try { const d = await api('/game/alive', { token }); if (!d.alive) kill('這款遊戲已在其他視窗開啟。'); }
-  catch (e) { if (e.status === 401 || e.status === 403) { dead = true; closePanel(); $('gf').src = 'about:blank'; cover(e.status === 401 ? '登入已過期，請重新登入。' : e.message, [{ text: '去登入', href: '/', gold: true }]); } }
+  catch (e) { if (e.status === 401 || e.status === 403) { dead = true; closePanel(); $('gf').src = 'about:blank'; cover(e.status === 401 ? '這個帳號已在其他裝置登入，或登入已過期，請重新登入。' : e.message, [{ text: '去登入', href: '/', gold: true }]); } }
 }
 if (bc) bc.onmessage = (e) => { if (e.data && e.data.game === GAME && e.data.token !== token && token) kill('這款遊戲已在其他視窗開啟。'); };
 document.addEventListener('visibilitychange', check);

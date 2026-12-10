@@ -31,7 +31,11 @@ async function api(path, body) {
   });
   const d = await r.json().catch(() => ({ ok: false, message: '連線失敗' }));
   if (!d.ok) {
-    if ((r.status === 401 || d.code === 'country_blocked') && path !== '/login') { S.me = null; renderLogin(d.code === 'country_blocked' ? d.message : ''); }
+    if ((r.status === 401 || d.code === 'country_blocked') && path !== '/login') {
+      const was = !!S.me; S.me = null; S.preview = null;
+      document.getElementById('modal').classList.add('hidden');
+      renderLogin(d.code === 'country_blocked' ? d.message : was ? '登入已失效：這個帳號可能已在其他裝置登入，請重新登入。' : '');
+    }
     throw new Error(d.message || '發生錯誤');
   }
   return d;
