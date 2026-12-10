@@ -411,9 +411,27 @@ function bindLobby(root) {
   root.querySelectorAll('[data-game]').forEach((b) => b.onclick = async () => {
     if (S.preview) return toast('預覽模式不能進遊戲', true);
     if (b.classList.contains('soon')) return toast('這款還在接錢包，先玩 NEON CITY 或測試老虎機');
-    try { const d = await api('/game/launch', { game_id: b.dataset.game }); location.href = d.url; } catch (e) { toast(e.message, true); }
+    try { const d = await api('/game/launch', { game_id: b.dataset.game }); openGame(d.url, b.querySelector('.gname')?.textContent || ''); } catch (e) { toast(e.message, true); }
   });
   root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
+}
+
+// 進遊戲：上面一條固定列（回大廳、注單、額度），下面整片是遊戲
+function openGame(url, name) {
+  const ov = document.createElement('div');
+  ov.className = 'gameov';
+  ov.innerHTML = `<div class="gbar"><button class="btn sm" data-gx>‹ 回大廳</button><b>${esc(name)}</b><span class="sp"></span>
+    <button class="btn ghost sm" data-gb>我的注單</button></div><iframe src="${esc(url)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+  document.body.appendChild(ov); document.body.classList.add('ingame');
+  const close = async (toBets) => {
+    window.removeEventListener('message', onMsg); ov.remove(); document.body.classList.remove('ingame');
+    await refreshMe();
+    if (toBets) goReport('bets', { account: null, user: '', from: today(), to: today() }); else render();
+  };
+  const onMsg = (e) => { if (e.data === 'dopeslot-close') close(false); };
+  window.addEventListener('message', onMsg);
+  ov.querySelector('[data-gx]').onclick = () => close(false);
+  ov.querySelector('[data-gb]').onclick = () => close(true);
 }
 
 // 測試老虎機（結果由伺服器算）

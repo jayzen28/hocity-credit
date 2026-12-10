@@ -185,3 +185,10 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--line2); }
 .game img.gart { inset: auto; left: 50%; bottom: 0; width: auto; height: 92%; max-width: 100%; object-fit: contain; transform: translateX(-50%); }
 .game.soon img { filter: grayscale(.55) brightness(.7); }
 .gsoon { position: absolute; top: 6px; right: 6px; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.65); color: #ddd; }
+/* 遊戲中：上方固定列＋全螢幕遊戲 */
+.gameov { position: fixed; inset: 0; z-index: 40; background: #000; display: flex; flex-direction: column; }
+.gameov .gbar { display: flex; align-items: center; gap: 10px; padding: 6px 10px calc(6px); padding-top: calc(6px + env(safe-area-inset-top)); background: #0b0708; border-bottom: 1px solid #3a2a20; color: #f3e9dc; }
+.gameov .gbar b { font-size: 14px; }
+.gameov .gbar .sp { flex: 1; }
+.gameov iframe { flex: 1; width: 100%; border: 0; background: #000; }
+body.ingame { overflow: hidden; }
