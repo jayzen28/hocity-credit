@@ -188,21 +188,25 @@ ok(r.ok && /op_url=/.test(r.url), '開財神補庫拿到 op_url', r);
 const sid2 = new URL(r.url).searchParams.get('sessionID');
 const ds = async (p, body) => { const x = await fetch(BASE + '/api/rgs/ds' + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://dopeslot.net' }, body: JSON.stringify({ sessionID: sid2, ...body }) }); return x.json(); };
 let d1 = await ds('/auth', {});
-ok(d1.ok && d1.bets.includes(40) && Math.max(...d1.bets) === 800 && d1.max_buy === 10000 && d1.balance === (await ag('/me')).account.balance, 'ds auth（級距最高 800、購買上限 10,000）', d1);
+ok(d1.ok && d1.bets.join() === '1,2,3,5,8,10,12,15,20,25,30,50,100,200,300,500,1000' && d1.max_buy === 10000 && d1.balance === (await ag('/me')).account.balance, 'ds auth（級距 1～1,000、購買上限 10,000）', d1);
 const g1b0 = d1.balance; let g1paid = 0, g1n = 0;
-for (let i = 0; i < 15; i++) { const z = await ds('/play', { bet: 40 }); if (z.ok) { g1paid += z.win; g1n++; ok(Array.isArray(z.round.steps), 'ds play 回 steps'); } }
+for (let i = 0; i < 15; i++) { const z = await ds('/play', { bet: 30 }); if (z.ok) { g1paid += z.win; g1n++; ok(Array.isArray(z.round.steps), 'ds play 回 steps'); } }
 const g1bal = (await ag('/me')).account.balance;
-ok(g1n === 15 && Math.abs(g1bal - (g1b0 - 600 + g1paid)) < 0.001, '財神補庫 15 轉額度正確（含小數）', { g1bal, g1b0, g1paid });
-d1 = await ds('/play', { bet: 40, buy: 0 });
-ok(d1.ok && d1.cost === 4000 && d1.round.steps.some((x) => x.type === 'free'), '購買財神補庫（免費遊戲）', { c: d1.cost });
+ok(g1n === 15 && Math.abs(g1bal - (g1b0 - 450 + g1paid)) < 0.001, '財神補庫 15 轉額度正確（含小數）', { g1bal, g1b0, g1paid });
+// 小押注（每線 0.075 點）：贏分捨去到 0.01 點，額度對得起來
+let sp = 0, sn = 0; const sb0 = (await ag('/me')).account.balance;
+for (let i = 0; i < 25; i++) { const z = await ds('/play', { bet: 3 }); if (z.ok) { sn++; sp += z.win; ok(Math.abs(z.win * 100 - Math.round(z.win * 100)) < 1e-6 && z.win <= z.round.total * 3 / 40 + 1e-9 && z.win > z.round.total * 3 / 40 - 0.01, '財神補庫押 3 點：贏分到 0.01 點且不多派', { w: z.win, t: z.round.total }); } }
+ok(sn === 25 && Math.abs((await ag('/me')).account.balance - (sb0 - 75 + sp)) < 0.001, '財神補庫押 3 點 25 轉額度正確');
+d1 = await ds('/play', { bet: 30, buy: 0 });
+ok(d1.ok && d1.cost === 3000 && d1.round.steps.some((x) => x.type === 'free'), '購買財神補庫（免費遊戲）', { c: d1.cost });
 d1 = await ds('/play', { bet: 41 });
 ok(d1.error === 'ERR_VAL', '不在級距擋下', d1);
 d1 = await ds('/play', { bet: 8000, buy: 2 });
 ok(d1.error === 'ERR_VAL', '舊的最高押注 8,000 不能再用', d1);
-d1 = await ds('/play', { bet: 120, buy: 0 });
-ok(d1.error === 'ERR_GLE' && /10,000/.test(d1.message), '財神補庫購買 12,000 超過上限擋下', d1);
-d1 = await ds('/play', { bet: 80, buy: 0 });
-ok(d1.ok && d1.cost === 8000, '財神補庫購買 8,000 可以買', d1.error);
+d1 = await ds('/play', { bet: 200, buy: 0 });
+ok(d1.error === 'ERR_GLE' && /10,000/.test(d1.message), '財神補庫購買 20,000 超過上限擋下', d1);
+d1 = await ds('/play', { bet: 100, buy: 0 });
+ok(d1.ok && d1.cost === 10000, '財神補庫購買 10,000 可以買', d1.error);
 // 小數額度可以收回乾淨
 const agNow = (await ge('/account/' + agId)).account.balance;
 r = await ge('/account/' + agId + '/credit', { amount: -(agNow % 1 || 0.5) });

@@ -734,16 +734,29 @@ const LIVE_GAMES = {
   'neon-city': { name: 'NEON CITY', cat: 'slot', rgs: true },
   // ds＝DopeSlot 自家格式：遊戲頁帶 op_url，呼叫 /api/rgs/ds/*，伺服器跑同一份引擎（lib/engines）
   'fortune-gods-vault': { name: '財神補庫', cat: 'slot', ds: 'g1' },
-  'night-market-tycoon': { name: '夜市大亨', cat: 'slot', ds: 'g2', bets: [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000] },
+  'night-market-tycoon': { name: '夜市大亨', cat: 'slot', ds: 'g2' },
 };
 const RGS_MONEY = 1e6;
-const RGS_BETS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+// 老虎機押注級距（Jay 2026-12-10 給的一般老虎機級距），三款共用；最高受 LIMITS.maxBet 限制
+const SLOT_BETS = [1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30, 50, 100, 200, 300, 500, 1000];
+const RGS_BETS = SLOT_BETS;
 const GAME_TTL = 12 * 3600;
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：超過只派到上限；不寫進遊戲規則、不對玩家顯示。注單 detail 會記原本算出的派彩 raw_payout，後台查得到。
 // MAX_PAYOUT 環境變數可以蓋掉上限（本機測試用，也方便之後不改程式調整）。
 const LIMITS = { maxBet: 1000, maxBuy: 10000, maxPayout: 850000 };
+// 把一局結果裡所有「贏分」欄位乘上 k（倍數、顆數、位置等欄位不動）。三款遊戲的贏分欄位名稱都在這個清單裡
+const WIN_KEYS = new Set(['pay', 'win', 'scatPay', 'total', 'preTier', 'raw', 'stepWin', 'symbolWin', 'amount', 'payout']);
+function scaleWins(o, k) {
+  if (Array.isArray(o)) { for (const v of o) scaleWins(v, k); return; }
+  if (!o || typeof o !== 'object') return;
+  for (const key of Object.keys(o)) {
+    const v = o[key];
+    if (typeof v === 'number') { if (WIN_KEYS.has(key)) o[key] = v * k; }
+    else scaleWins(v, k);
+  }
+}
 const maxPayout = (env) => Number(env && env.MAX_PAYOUT) > 0 ? Number(env.MAX_PAYOUT) : LIMITS.maxPayout;
 const allowedBets = (list) => list.filter((v) => v <= LIMITS.maxBet);
 const BUY_OVER = `購買免費遊戲一次最高 ${LIMITS.maxBuy.toLocaleString('en-US')} 點，請降低押注`;
@@ -822,6 +835,12 @@ async function rgsHandle(ctx, url, p, method) {
       const E = NeonEngine, u = new Uint32Array(1); crypto.getRandomValues(u); E.seed(u[0]);
       const ev = []; const r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev);
       const rawPay = Math.round(B * r.w) / 100, payout = Math.min(rawPay, maxPayout(ctx.env)), capped = rawPay > payout;
+      // 超過單局派彩上限：把這一局所有贏分等比例縮小，畫面上一路加起來剛好等於入帳的上限金額，不會出現超過上限的數字
+      if (capped) {
+        const wCap = Math.round(payout * 100 / B);
+        scaleWins(ev, wCap / r.w);
+        for (const e of ev) if (e.type === 'final') e.payout = wCap;
+      }
       const roundId = 'neon-' + randomHex(12);
       let after;
       try {
@@ -850,8 +869,9 @@ async function rgsHandle(ctx, url, p, method) {
 }
 
 // ---- DopeSlot 自家格式（財神補庫等）：/ds/auth、/ds/play ----
-// 押注級距用 40 的倍數（40 條線），贏分到 0.01 點
-const DS_BETS = [40, 80, 120, 200, 400, 800, 1200, 2000, 4000, 8000];
+// 財神補庫 40 條線：總押注除以 40 是每線押注，小押注時贏分會有不到 0.01 點的零頭，一律無條件捨去到 0.01 點
+const DS_BETS = SLOT_BETS;
+const floor2 = (v) => Math.floor(v * 100 + 1e-6) / 100;
 const DS_ENGINES = {
   g1: (B, buyIdx) => {
     const E = G1.ENGINE, BUYS = G1.BUYS, rng = cryptoRng();
@@ -861,7 +881,7 @@ const DS_ENGINES = {
     const M = bought ? E.makeModel(null, null, bought.ps) : E.makeModel(null, null, ver);
     const FM = bought ? E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, bought.ps) : E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, ver);
     const round = E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null); // 購買＝保證進免費遊戲（跟遊戲頁一致）
-    return { round, cost: bought ? B * bought.x : B, win: Math.round(round.total * B / 40 * 100) / 100, mult: bought ? bought.x : 1 };
+    return { round, cost: bought ? B * bought.x : B, win: floor2(round.total * B / 40), mult: bought ? bought.x : 1 };
   },
   g2: (B, buyIdx) => {
     const E = G2.ENGINE, BUYS = G2.BUYS, rng = cryptoRng(), LOW_W = 12.2; // LOW_W 跟遊戲頁一致
@@ -885,6 +905,7 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
     try { r = DS_ENGINES[lg.ds](B, buy); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
     if (buy >= 0 && r.cost > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400);
     const rawWin = r.win; r.win = Math.min(rawWin, maxPayout(c.env));
+    if (rawWin > r.win) scaleWins(r.round, r.win / rawWin); // 超過上限：畫面上的贏分等比例縮小，加總等於入帳金額
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
     const roundId = lg.ds + '-' + randomHex(12);
     let after;
