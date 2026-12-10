@@ -489,7 +489,7 @@ async function lobbyFor(db, acc) {
     eff_status: await effectiveStatus(db, acc),
     line: await lineInfo(db, acc),
     cats: LOBBY_CATS,
-    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile })),
+    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null })),
   };
 }
 

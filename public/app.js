@@ -400,7 +400,7 @@ function lobbyHtml(d) {
       if (!gs.length) return '';
       return `<h2>${esc(c)}</h2><div class="games">${gs.map((g) => `
         <button class="game" data-game="${esc(g.id)}" style="background-color:${esc(g.color)}">
-          <img src="${esc(g.tile)}" alt="" loading="lazy" onerror="this.remove()">
+          <img src="${esc(g.tile)}" alt="" loading="lazy" onerror="this.remove()">${g.art ? `<img class="gart" src="${esc(g.art)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
           ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}
           <span class="gname">${esc(g.name)}</span>
         </button>`).join('')}</div>`;

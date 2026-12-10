@@ -182,3 +182,4 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--line2); }
 @media (max-width: 520px) { .tabs button { font-size: 12px; padding: 12px 2px 14px; } }
 .filt input { width: 100%; min-width: 0; box-sizing: border-box; }
 .filt > div { min-width: 0; }
+.game img.gart { inset: auto; left: 50%; bottom: 0; width: auto; height: 78%; max-width: 110%; object-fit: contain; transform: translateX(-50%); }
