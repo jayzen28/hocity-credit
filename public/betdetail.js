@@ -28,6 +28,9 @@ export function modeName(x) {
   if (d.tb) return `押 ${d.n || 1} 門`;
   if (d.bj) return d.n > 1 ? `分牌，共 ${d.n} 手` : '一手牌';
   if (d.rc) return `下 ${d.n || 1} 注`;
+  if (d.mn === 'mary') return `押 ${d.n || 1} 種水果` + (d.dbl ? `，比倍 ${d.dbl} 次` : '');
+  if (d.mn === 'pin') return `投 ${d.coins || 1} 枚`;
+  if (d.mn === 'poke') return `戳 ${d.n || 1} 格` + (d.per ? `（每格 ${fmt(d.per)}）` : '');
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -38,6 +41,9 @@ export function summary(x) {
   if (d.reels) return d.reels.join(' ');
   if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
   if (d.lt || d.rc) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
+  if (d.mn === 'mary') return modeName(x) + (x.payout > 0 ? '，中獎' : d.dbl ? '，比倍沒中' : '，未中獎');
+  if (d.mn === 'pin') return modeName(x) + `，停在 x${d.m}，` + (x.payout > 0 ? '進紅燈格' : '沒進紅燈格');
+  if (d.mn === 'poke') return modeName(x) + (d.wins ? `，中 ${d.wins} 格` : '，都沒中');
   if (d.tb || d.bj) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
@@ -393,6 +399,41 @@ function rcSteps(r) {
   return out.join('');
 }
 
+// ---- 小遊戲：小瑪莉（停的燈、亮的燈、每一次比倍）、夜市小鋼珠（倍數、紅燈格、中不中）、戳戳樂（每一格戳到什麼） ----
+const MARY_NM = { A: '蘋果', O: '橘子', M: '芒果', B: '鈴鐺', W: '西瓜', S: '雙星', 7: '77', R: 'BAR' }, MARY_BIG = { A: 5, O: 10, M: 15, B: 20, W: 20, S: 30, 7: 40, R: 100 };
+// 24 燈（跟遊戲同一個順序）：[水果, 倍數]，L＝LUCKY
+const MARY_L = [['O'], ['B'], ['R', 50], ['R'], ['A'], ['A', 3], ['M'], ['W'], ['W', 3], ['L'], ['A'], ['O', 3], ['O'], ['B'], ['7', 3], ['7'], ['A'], ['M', 3], ['M'], ['S'], ['S', 3], ['L'], ['A'], ['B', 3]].map(([s, m]) => (s === 'L' ? null : { s, m: m || MARY_BIG[s], small: !!m }));
+const MARY_EV = { eat: () => '吃燈（這一局沒有派彩）', gift: (r) => `送燈 ×${r.k || r.lights.length}`, sx: () => '小三元（橘子＋芒果＋鈴鐺）', dx: () => '大三元（西瓜＋雙星＋77）', ds: () => '大四喜（四顆蘋果）', train: (r) => `開火車 ${r.n || r.lights.length} 節` };
+const maryLamp = (i) => { const l = MARY_L[i]; return l ? `${l.small ? '小' : ''}${MARY_NM[l.s]} ×${l.m}` : 'LUCKY'; };
+const POKE_NM = { p0: '銘謝惠顧', p1: '頭獎', p2: '二獎', p3: '三獎', p4: '四獎', p5: '五獎', p6: '六獎', p7: '七獎', p8: '八獎', p9: '九獎' };
+function mnSteps(r) {
+  const out = [];
+  if (r.mn === 'mary') {
+    const B = r.bets || {}, u = r.unit || 10, x = r.r || { lights: [] };
+    out.push(`<div class="bstep hd">押注（每分 ${fmt(u)} 點）：${Object.keys(MARY_NM).filter((s) => B[s] > 0).map((s) => `${MARY_NM[s]} ${B[s]} 分`).join('、')}</div>`);
+    out.push(`<div class="bstep">跑燈停在第 ${x.stop + 1} 燈：<b>${maryLamp(x.stop)}</b></div>`);
+    if (x.ev && x.ev !== 'single' && MARY_EV[x.ev]) out.push(`<div class="bstep">LUCKY 特殊獎：<b>${MARY_EV[x.ev](x)}</b></div>`);
+    if (x.jp) out.push(`<div class="bstep">JP 燈亮起：再送 ${x.jp} 燈</div>`);
+    (x.lights || []).forEach((i) => { const l = MARY_L[i]; if (!l) return; const w = Math.round((B[l.s] || 0) * l.m * u * 100) / 100; out.push(`<div class="bstep">亮燈　<b>${maryLamp(i)}</b>　押 ${B[l.s] || 0} 分　${hitTag(w)}</div>`); });
+    out.push(`<div class="bstep">這一局贏分 <b>${fmt(r.base)}</b> 點</div>`);
+    (r.dbl || []).forEach((d, k) => out.push(`<div class="bstep">比倍第 ${k + 1} 次：猜${d.pick === 'big' ? '大（6–9）' : '小（1–4）'}，開 <b>${d.n}</b>，${d.res === 'win' ? `猜中，贏分 ${fmt(d.from)} → ${fmt(d.from * 2)}` : d.res === 'tie' ? '和局，贏分不變' : `沒猜中，贏分 ${fmt(d.from)} 歸零`}</div>`));
+    if (r.auto) out.push('<div class="bstep muted">贏分放太久沒有收，系統代為收分。</div>');
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(r.win)}</b> 點</div>`);
+  } else if (r.mn === 'pin') {
+    const u = r.unit || 10, st = Math.round(r.coins * u * 100) / 100;
+    out.push(`<div class="bstep hd">投 ${r.coins} 枚（每枚 ${fmt(u)} 點），共 ${fmt(st)} 點</div>`);
+    out.push(`<div class="bstep">按白鈕停燈：倍數 <b>×${r.m}</b>，亮紅燈的是第 ${(r.red || []).map((i) => i + 1).join('、')} 格</div>`);
+    out.push(`<div class="bstep">鋼珠${r.win ? '落進紅燈格' : '沒有落進紅燈格'}　${hitTag(r.win ? st * r.m : 0)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(r.win ? st * r.m : 0)}</b> 點</div>`);
+  } else {
+    const pk = r.picks || []; let sum = 0, wins = 0;
+    out.push(`<div class="bstep hd">每格 ${fmt(r.bet)} 點，戳 ${pk.length} 格</div>`);
+    pk.forEach((x, i) => { sum += x.w || 0; if (x.m > 0) wins++; out.push(`<div class="bstep">${x.h != null ? `第 ${x.h + 1} 格` : `第 ${i + 1} 戳`}　<b>${POKE_NM[x.key] || ''}</b>${x.m > 0 ? ` ×${x.m}` : ''}　${hitTag(x.w)}</div>`); });
+    out.push(`<div class="bstep fin">共 ${pk.length} 格，中 ${wins} 格，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  }
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -400,6 +441,7 @@ export function detailHtml(b) {
   let steps = '';
   try {
     if (r.rc) steps = rcSteps(r);
+    else if (r.mn) steps = mnSteps(r);
     else if (r.tickets) steps = scSteps(r);
     else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
     else if (r.tb && TB_OUT[r.tb]) steps = tbSteps(r);

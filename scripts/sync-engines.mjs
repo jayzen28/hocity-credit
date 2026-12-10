@@ -175,3 +175,19 @@ for (const [dir, name] of [['g4', 'rc_horse'], ['boatrace', 'rc_boat'], ['racing
   console.log(name, out.length);
 }
 
+
+// 小遊戲（小瑪莉、夜市小鋼珠、戳戳樂）：抽數學引擎那一段（const X = (() => {...})();），包成 make(rtp)：
+// 不給 rtp 就是官網的水位；後台設了目標 RTP 就用那個數字重算機率（三款的機率本來就是從 RTP 反推的）
+for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn_pin', 'PIN'], ['poke', 'mn_poke', 'POKE']]) {
+  const html = fs.readFileSync(`${root}/${dir}/index.html`, 'utf8');
+  const a = html.indexOf(`const ${v} = (() => {`), b = html.indexOf('\n})();', a);
+  if (a < 0 || b < 0) throw new Error(dir + ': 找不到引擎');
+  let body = html.slice(a, b + 6);
+  const m = body.match(/const RTP = (0\.\d+)/);
+  if (!m || body.match(/const RTP = /g).length !== 1) throw new Error(dir + ': 引擎的 RTP 寫法變了');
+  body = body.replace(/const RTP = (0\.\d+)/, 'const RTP = RTP_IN == null ? $1 : RTP_IN');
+  if (/document\.|window\.|localStorage/.test(body)) throw new Error(dir + ': 引擎裡有畫面的東西');
+  const out = `// 由 dopeslot/${dir}/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\nexport const BASE_RTP = ${m[1]};\nexport function make(RTP_IN) {\n${body}\nreturn ${v};\n}\n`;
+  fs.writeFileSync(`lib/engines/${name}.js`, out);
+  console.log(name, out.length);
+}

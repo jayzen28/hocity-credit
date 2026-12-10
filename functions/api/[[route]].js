@@ -14,6 +14,7 @@ import { LT } from '../../lib/lt-engines.js';
 import { TB, tbParse, tbPlay } from '../../lib/tb-engines.js';
 import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjResult } from '../../lib/bj-engines.js';
 import { RC_GAME, rcBad, rcSeed, rcPlan, rcTimes, rcLocate, rcStartMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo } from '../../lib/rc-engines.js';
+import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles } from '../../lib/mn-engines.js';
 import { RTP_STATS, RTP_MAX, RTP_MIN, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
@@ -907,6 +908,10 @@ const LIVE_GAMES = {
   'dope-derby': { name: 'DOPE DERBY 賽馬', cat: 'race', rc: 'horse' },
   'dope-boat': { name: '極速賽艇', cat: 'race', rc: 'boat' },
   'dope-racing': { name: '俠盜賽車手', cat: 'race', rc: 'car' },
+  // mn＝小遊戲：小瑪莉（押八種水果＋比倍）、夜市小鋼珠（投幣、按白鈕決定倍數與中不中）、戳戳樂（每戳一格獨立開）；/api/rgs/mn/*（lib/mn-engines.js）
+  'little-mary': { name: '小瑪莉', cat: 'mini', mn: 'mary' },
+  'night-market-pin-ball': { name: '夜市小鋼珠', cat: 'mini', mn: 'pin' },
+  'poke-and-win': { name: '戳戳樂', cat: 'mini', mn: 'poke' },
   'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
   'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
   'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
@@ -920,7 +925,7 @@ const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效�
 const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
 const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
-const ENGINE_VER = { neon: 'neon-2026-12-10', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11' };
+const ENGINE_VER = { neon: 'neon-2026-12-10', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：「永遠不會開出超過 85 萬的獎項」——算出來超過上限的結果直接作廢、重新開一局，直到不超過為止。
@@ -1047,13 +1052,14 @@ route('GET', '/game-rtp', async (ctx) => {
   const t = await rtpTargets(ctx.db);
   return json({ ok: true, max: RTP_MAX, min: RTP_MIN, items: [...Object.keys(RTP_STATS).filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, ...rtpRange(id),
     modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })),
-    ...BJ_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主注', rtp: BJ_BASE_RTP }] }))] });
+    ...BJ_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主注', rtp: BJ_BASE_RTP }] })),
+    ...MN_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: MN_BASE[MN_GAME[id]] }] }))] });
 });
 route('POST', '/game-rtp', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
   const b = await readJson(ctx.request), id = String(b.game_id || '');
-  const isBj = BJ_IDS.includes(id);
+  const isBj = BJ_IDS.includes(id) || MN_IDS.includes(id); // 21 點與小遊戲：直接照目標值開，不用統計表
   if ((!RTP_STATS[id] && !isBj) || !LIVE_GAMES[id]) throw new HttpError('找不到這款遊戲', 404);
   const name = LIVE_GAMES[id].name;
   if (b.target === null || b.target === undefined || b.target === '') { // 清掉＝用遊戲原本的數字
@@ -1099,6 +1105,7 @@ route('POST', '/game/launch', async (ctx) => {
   else if (LIVE_GAMES[g.id].tb) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/tb');
   else if (LIVE_GAMES[g.id].bj) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/bj');
   else if (LIVE_GAMES[g.id].rc) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/rc');
+  else if (LIVE_GAMES[g.id].mn) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/mn');
   else if (LIVE_GAMES[g.id].ds) u.searchParams.set('op_url', ctx.url.origin + '/api/rgs/ds');
   else u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
   u.searchParams.set('lang', 'zh-TW'); // NEON CITY 看到 zh-TW 才顯示繁中；財神補庫、夜市大亨本來就是中文
@@ -1148,12 +1155,12 @@ async function rgsHandle(ctx, url, p, method) {
     if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', '帳號已停用，請聯絡上線', 400);
     const lg = LIVE_GAMES[gs.game_id];
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
-    if (p !== '/wallet/end-round' && p !== '/bj/act' && p !== '/rc/state' && gameOff(await gameSwitches(db), gs.game_id)) return rgsErr(req, 'ERR_MAINT', MAINT_MSG(lg.name), 400); // 維護中：不能進遊戲、不能下新的一注（用 400，遊戲端才不會自動重送）
+    if (p !== '/wallet/end-round' && p !== '/bj/act' && p !== '/rc/state' && p !== '/mn/double' && p !== '/mn/take' && gameOff(await gameSwitches(db), gs.game_id)) return rgsErr(req, 'ERR_MAINT', MAINT_MSG(lg.name), 400); // 維護中：不能進遊戲、不能下新的一注（用 400，遊戲端才不會自動重送）
     // 股東有綁定國家 IP：不只登入，每次進遊戲、每一注都檢查
     const line = await lineInfo(db, acc);
     try { await checkCountry(db, acc, req, line); } catch (e) { if (e instanceof HttpError) return rgsErr(req, 'ERR_LOC', e.message, 403); throw e; }
     const lim = limitsFor(pointValue(line, await fxRates(db)), ctx.env); // 這條線的押注級距與上限（依股東的幣別、幣值換算）
-    const isPlay = p === '/wallet/play' || p === '/ds/play' || p === '/sc/buy' || p === '/lt/play' || p === '/tb/play' || p === '/bj/deal' || p === '/bj/act' || p === '/rc/bet';
+    const isPlay = p === '/wallet/play' || p === '/ds/play' || p === '/sc/buy' || p === '/lt/play' || p === '/tb/play' || p === '/bj/deal' || p === '/bj/act' || p === '/rc/bet' || p === '/mn/play' || p === '/mn/double';
     if (!isPlay && now() - (gs.last_at || gs.created_at) >= 60) await db.prepare('UPDATE game_sessions SET last_at = ? WHERE token = ?').bind(now(), gs.token).run(); // 有動作就延長（下注時在 playGate 一起寫）
     const c = { ...ctx, db, url };
     const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
@@ -1162,6 +1169,7 @@ async function rgsHandle(ctx, url, p, method) {
     if (lg.tb) return tbHandle(c, req, p, b, gs, acc, eff, lg, lim);
     if (lg.bj) return bjHandle(c, req, p, b, gs, acc, eff, lg, lim);
     if (lg.rc) return rcHandle(c, req, p, b, gs, acc, eff, lg, lim);
+    if (lg.mn) return mnHandle(c, req, p, b, gs, acc, eff, lg, lim);
     if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg, lim);
     if (p === '/wallet/authenticate') {
       const out = { balance: bal(Math.round((acc.balance - (gs.round_id ? gs.pending_win || 0 : 0)) * 100) / 100), config: { betLevels: lim.bets.map((v) => Math.round(v * RGS_MONEY)), defaultBetLevel: Math.round(lim.bets[Math.min(5, lim.bets.length - 1)] * RGS_MONEY), jurisdiction: {} } };
@@ -1415,6 +1423,7 @@ function maybeSweepBj(ctx) {
       if (!(r.meta && r.meta.changes)) return;
       await bjSweep(env, t - bjIdle(env));
       await rcSweep(env);
+      await mnSweep(env, t - bjIdle(env));
     } catch (e) { console.error('bj sweep', e); }
   })());
 }
@@ -1619,6 +1628,158 @@ async function rcHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const out = { ok: true, now: ms, balance: (await c.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first()).balance, ticket: pub(add[0]), added: add.map(pub), tickets: [...q, ...add].map(pub) };
   if (rid) await c.db.prepare('UPDATE game_sessions SET last_resp = ? WHERE token = ? AND last_rid = ?').bind(JSON.stringify(out), gs.token, rid).run();
   return rgsJson(req, out);
+}
+
+// ---- 小遊戲：/mn/auth、/mn/play、/mn/double、/mn/take ----
+// 夜市小鋼珠、戳戳樂：送出的當下由伺服器開獎、扣款、派彩（一次＝一張注單）。
+// 小瑪莉：開獎當下扣注金；沒中就直接結算；有中就先把贏分掛著（game_state bet＝0 那列 {"open":1,...}），玩家可以比倍或收分，
+// 收分、比倍輸掉、或放太久（系統代收）才派彩並寫注單，所以一局（含比倍）只有一張注單。
+const MN_IDS = Object.keys(MN_GAME);
+const r2 = (x) => Math.round(x * 100) / 100;
+const niceFloor = (x) => { let best = 0.01; for (let e = -2; e <= 6; e++) for (const m of [1, 2, 3, 5]) { const v = +(m * 10 ** e).toPrecision(2); if (v <= x + 1e-12 && v > best) best = v; } return best; };
+function mnCfg(lim) {
+  const one = Math.abs(lim.v - 1) < 1e-9, unit = one ? 10 : niceFloor(lim.maxBet / 99); // 每分（每枚）多少點：台幣線 10，其他線照一注上限換
+  const maxC = Math.max(1, Math.min(99, Math.floor(lim.maxBet / unit + 1e-9)));
+  return { unit, maxC, bets: [1, 2, 5, 10].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), maxN: 5, cap: lim.maxPayout };
+}
+async function mnPct(c, gid) { const t = (await rtpTargets(c.db))[gid]; return t || null; }
+const maryPublic = (st) => ({ id: st.id, bets: st.bets, cost: st.cost, r: st.r, base: st.base, win: st.win, dbl: st.dbl });
+// 小瑪莉：把掛著的贏分結掉（收分、比倍輸掉、系統代收）
+async function marySettle(c, acc, gid, lg, row, st, auto) {
+  return settleRound(c, acc, { provider: 'dopeslot', game_id: gid, game_name: lg.name, cat: lg.cat, stake: st.cost, payout: st.win, round_id: st.id, held: true, holdNow: 0,
+    detail: { mn: 'mary', n: MN_SYM_N(st.bets), mult: r2(st.win / st.cost), ...(st.dbl.length ? { dbl: st.dbl.length } : {}), ...(auto ? { auto: 1 } : {}), ...(st.rtp ? { rtp: st.rtp } : {}) },
+    result: { engine: ENGINE_VER.mn, mn: 'mary', unit: st.unit, bets: st.bets, r: st.r, base: st.base, dbl: st.dbl, win: st.win, ...(auto ? { auto: 1 } : {}) },
+    post: bjSaveStmts(c.db, acc.id, gid, row, JSON.stringify({ open: 0, id: st.id, t: now() })) });
+}
+const MN_SYM_N = (bets) => Object.values(bets).filter((v) => v > 0).length;
+// 放著沒收的贏分：系統代為收分
+async function mnSweep(env, before) {
+  const rows = (await env.DB.prepare(`SELECT account_id, game_id, state FROM game_state WHERE bet = 0 AND game_id IN (${MN_IDS.map(() => '?').join(',')}) AND updated_at < ? AND state LIKE '{"open":1%' LIMIT 30`).bind(...MN_IDS, before).all()).results;
+  let n = 0;
+  for (const row of rows) {
+    const st = bjParse(row), acc = await getAccount(env.DB, row.account_id), lg = LIVE_GAMES[row.game_id];
+    if (!st || !st.open || !acc || !lg) continue;
+    try { await marySettle({ env, db: env.DB, request: null }, acc, row.game_id, lg, row, st, true); n++; } catch (e) { if (!bjBusy(e)) console.error('mn sweep one', e); }
+  }
+  return n;
+}
+route('POST', '/mn/sweep', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以執行', 403, 'forbidden');
+  const b = await readJson(ctx.request), idle = Number.isFinite(Number(b.idle)) && Number(b.idle) >= 0 ? Number(b.idle) : bjIdle(ctx.env);
+  return json({ ok: true, settled: await mnSweep(ctx.env, now() - idle + (idle === 0 ? 1 : 0)) });
+});
+async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
+  const k = lg.mn, gid = gs.game_id, cfg = mnCfg(lim);
+  const balNow = async () => (await c.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first()).balance;
+  const openRound = async () => { const row = await bjRow(c.db, acc.id, gid), st = bjParse(row); return { row, st: st && st.open ? st : null }; };
+  if (p === '/mn/auth') {
+    const { st } = k === 'mary' ? await openRound() : { st: null };
+    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: cfg.bets, max_n: cfg.maxN, cap: cfg.cap, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
+  }
+  if (p !== '/mn/play' && p !== '/mn/double' && p !== '/mn/take') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
+  if (p !== '/mn/play' && k !== 'mary') return rgsErr(req, 'ERR_VAL', '這款遊戲沒有這個動作', 400);
+  const rid = typeof b.rid === 'string' && /^[\w-]{8,64}$/.test(b.rid) ? b.rid : null;
+  if (rid && gs.last_rid === rid) {
+    if (gs.last_resp) return new Response(gs.last_resp, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...rgsCors(req) } });
+    return rgsErr(req, 'ERR_BUSY', '這一局還在處理中', 409);
+  }
+  const clearRid = () => (rid ? c.db.prepare('UPDATE game_sessions SET last_rid = NULL WHERE token = ? AND last_rid = ?').bind(gs.token, rid).run() : null);
+  const done = async (out) => { if (rid) await c.db.prepare('UPDATE game_sessions SET last_resp = ? WHERE token = ? AND last_rid = ?').bind(JSON.stringify(out), gs.token, rid).run(); return rgsJson(req, out); };
+  const busy = async () => { await clearRid(); return rgsErr(req, 'ERR_BUSY', '這一局還在處理中', 409); };
+  const rng = cryptoRng();
+
+  // 小瑪莉：收分
+  if (p === '/mn/take') {
+    const { row, st } = await openRound();
+    if (!st) return rgsJson(req, { ok: true, balance: acc.balance, round: null, win: 0 });
+    try { const after = await marySettle(c, acc, gid, lg, row, st, false); return rgsJson(req, { ok: true, balance: after, round: null, win: st.win }); }
+    catch (e) { if (bjBusy(e)) return rgsErr(req, 'ERR_BUSY', '這一局還在處理中', 409); throw e; }
+  }
+  // 小瑪莉：比倍
+  if (p === '/mn/double') {
+    const pick = b.pick === 'big' ? 'big' : b.pick === 'small' ? 'small' : null;
+    if (!pick) return rgsErr(req, 'ERR_VAL', '請選大或小', 400);
+    const { row, st } = await openRound();
+    if (!st) return rgsErr(req, 'ERR_VAL', '沒有可以比倍的贏分', 400);
+    if (st.win * 2 > cfg.cap + 1e-6) return rgsErr(req, 'ERR_VAL', '已達派彩上限，無法比倍', 400);
+    if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
+    const d = maryDouble(pick, rng), was = st.win;
+    st.dbl = [...st.dbl, { pick, n: d.n, res: d.res, from: was }];
+    try {
+      if (d.res === 'lose') { st.win = 0; const after = await marySettle(c, acc, gid, lg, row, st, false); return done({ ok: true, balance: after, n: d.n, res: 'lose', win: 0, round: null }); }
+      if (d.res === 'win') st.win = r2(was * 2);
+      st.t = now();
+      await c.db.batch(bjSaveStmts(c.db, acc.id, gid, row, JSON.stringify(st)));
+      return done({ ok: true, balance: acc.balance, n: d.n, res: d.res, win: st.win, round: maryPublic(st) });
+    } catch (e) { if (bjBusy(e)) return busy(); await clearRid(); throw e; }
+  }
+
+  // 開一局
+  if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
+  const pct = await mnPct(c, gid), E = mnEngine(k, pct), rtpTag = pct ? { rtp: pct } : {};
+  const roundId = 'mn' + k + '-' + randomHex(12);
+  if (k === 'mary') {
+    let B;
+    try { B = maryBets(b.bets, cfg.maxC); } catch (e) { if (e && e.mn) return rgsErr(req, 'ERR_VAL', e.message, 400); throw e; }
+    const cost = r2(B.credits * cfg.unit);
+    if (cost > lim.maxBuy + 1e-9) return rgsErr(req, 'ERR_VAL', `一局最多押 ${lim.maxBuy} 點`, 400);
+    let { row, st: old } = await openRound(), bal0 = acc.balance, accNow = acc;
+    if (cost > bal0 + (old ? old.win : 0)) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+    if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
+    try {
+      if (old) { // 上一局的贏分還沒收：先幫他收分，再開這一局
+        bal0 = await marySettle(c, acc, gid, lg, row, old, false); row = await bjRow(c.db, acc.id, gid); accNow = await getAccount(c.db, acc.id);
+      }
+      // 超過單局派彩上限的結果不會出現
+      let S, redrawn = 0; do { S = marySpin(E, B.bets, rng); } while (r2(S.mult * cfg.unit) > cfg.cap && ++redrawn < 200);
+      const base = r2(S.mult * cfg.unit);
+      if (base > cfg.cap) { await clearRid(); return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400); }
+      const st = { open: 1, id: roundId, unit: cfg.unit, bets: B.bets, cost, r: S.r, base, win: base, dbl: [], t: now(), ...rtpTag };
+      if (base <= 0) { // 沒中：直接結算
+        const after = await settleRound(c, accNow, { provider: 'dopeslot', game_id: gid, game_name: lg.name, cat: lg.cat, stake: cost, payout: 0, round_id: roundId,
+          detail: { mn: 'mary', n: MN_SYM_N(B.bets), mult: 0, ...rtpTag }, result: { engine: ENGINE_VER.mn, mn: 'mary', unit: cfg.unit, bets: B.bets, r: S.r, base: 0, dbl: [], win: 0 } });
+        return done({ ok: true, balance: after, round: { ...maryPublic(st), win: 0 }, pending: false });
+      }
+      await c.db.batch([
+        c.db.prepare('UPDATE accounts SET balance = ROUND(balance - ?, 2) WHERE id = ?').bind(cost, acc.id),
+        c.db.prepare("INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'bet', ?, (SELECT balance FROM accounts WHERE id = ?), ?, ?, ?)").bind(acc.id, -cost, acc.id, acc.id, lg.name + ' 下注', now()),
+        ...bjSaveStmts(c.db, acc.id, gid, row, JSON.stringify(st)),
+      ]);
+      return done({ ok: true, balance: await balNow(), round: maryPublic(st), pending: true });
+    } catch (e) {
+      if (bjBusy(e)) return busy();
+      await clearRid();
+      if (String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+      throw e;
+    }
+  }
+  let stake, payout, detail, result, view;
+  if (k === 'pin') {
+    const coins = b.coins;
+    if (typeof coins !== 'number' || !Number.isInteger(coins) || coins < 1 || coins > cfg.maxC) return rgsErr(req, 'ERR_VAL', `投幣數要在 1～${cfg.maxC} 枚`, 400);
+    stake = r2(coins * cfg.unit);
+    let d, redrawn = 0; do { d = pinDecide(E, rng); payout = d.win ? r2(stake * d.m) : 0; } while (payout > cfg.cap && ++redrawn < 200); // 超過單局派彩上限的結果不會出現
+    if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
+    detail = { mn: 'pin', coins, m: d.m, mult: d.win ? d.m : 0 }; result = { engine: ENGINE_VER.mn, mn: 'pin', unit: cfg.unit, coins, m: d.m, red: d.red, win: d.win };
+    view = { round: { ...d, coins, pay: payout } };
+  } else {
+    const bet = b.bet, n = b.n === undefined ? 1 : b.n;
+    if (typeof bet !== 'number' || !cfg.bets.some((x) => Math.abs(x - bet) < 1e-9)) return rgsErr(req, 'ERR_VAL', '沒有這個押注金額', 400);
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > cfg.maxN) return rgsErr(req, 'ERR_VAL', `一次最多戳 ${cfg.maxN} 格`, 400);
+    const H = pokeHoles(E), holes = Array.isArray(b.holes) && b.holes.length === n && b.holes.every((h) => Number.isInteger(h) && h >= 0 && h < H) && new Set(b.holes).size === n ? b.holes : null; // 戳的是盒子上第幾格（只是畫面，注單上看得到）
+    stake = r2(bet * n);
+    let picks, redrawn = 0; do { picks = pokeDraw(E, n, rng).map((x, i) => ({ ...x, w: r2(bet * x.m), ...(holes ? { h: holes[i] } : {}) })); payout = r2(picks.reduce((a, x) => a + x.w, 0)); } while (payout > cfg.cap && ++redrawn < 200);
+    if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
+    detail = { mn: 'poke', n, per: bet, wins: picks.filter((x) => x.m > 0).length, mult: r2(payout / stake) }; result = { engine: ENGINE_VER.mn, mn: 'poke', bet, picks };
+    view = { picks, pay: payout };
+  }
+  if (stake > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
+  if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
+  let after;
+  try { after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gid, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { ...detail, ...rtpTag }, result }); }
+  catch (e) { await clearRid(); if ((e instanceof HttpError && e.code === 'insufficient') || String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', '額度不足', 400); if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400); throw e; }
+  return done({ ok: true, balance: after, ...view });
 }
 
 // ---- 彩票（刮刮樂）：/sc/auth、/sc/buy、/sc/seen ----
