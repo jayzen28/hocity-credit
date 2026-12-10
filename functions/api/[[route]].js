@@ -625,7 +625,7 @@ route('POST', '/game/demo-slot/spin', async (ctx) => {
   if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
   const b = await readJson(ctx.request);
   const stake = Number(b.stake);
-  if (!Number.isInteger(stake) || stake < 1 || stake > 1000000) throw new HttpError('每注 1～1,000,000 點');
+  if (!Number.isInteger(stake) || stake < 1 || stake > LIMITS.maxBet) throw new HttpError(`每注 1～${LIMITS.maxBet.toLocaleString('en-US')} 點`);
   const { mult, reels } = demoSpin();
   const payout = Math.floor(stake * mult);
   const balance = await settleRound(ctx, me, {
@@ -727,6 +727,14 @@ const LIVE_GAMES = {
 const RGS_MONEY = 1e6;
 const RGS_BETS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const GAME_TTL = 12 * 3600;
+// 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
+// 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
+// 單局最高派彩 85 萬點（Jay 2026-12-10）：超過只派到上限；不寫進遊戲規則、不對玩家顯示。注單 detail 會記原本算出的派彩 raw_payout，後台查得到。
+// MAX_PAYOUT 環境變數可以蓋掉上限（本機測試用，也方便之後不改程式調整）。
+const LIMITS = { maxBet: 1000, maxBuy: 10000, maxPayout: 850000 };
+const maxPayout = (env) => Number(env && env.MAX_PAYOUT) > 0 ? Number(env.MAX_PAYOUT) : LIMITS.maxPayout;
+const allowedBets = (list) => list.filter((v) => v <= LIMITS.maxBet);
+const BUY_OVER = `購買免費遊戲一次最高 ${LIMITS.maxBuy.toLocaleString('en-US')} 點，請降低押注`;
 
 route('POST', '/game/launch', async (ctx) => {
   const me = await requireLogin(ctx);
@@ -787,24 +795,25 @@ async function rgsHandle(ctx, url, p, method) {
     const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
     if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg);
     if (p === '/wallet/authenticate') {
-      return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: RGS_BETS.map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
+      return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: allowedBets(RGS_BETS).map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
     }
     if (p === '/wallet/play') {
       if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', 'betting paused', 400);
       const B = Number(b.amount) / RGS_MONEY;
-      if (!RGS_BETS.includes(B)) return rgsErr(req, 'ERR_VAL', 'bad amount', 400);
+      if (!allowedBets(RGS_BETS).includes(B)) return rgsErr(req, 'ERR_VAL', 'bad amount', 400);
       const mode = String(b.mode || 'base'), x = mode === 'buy6' ? 500 : mode === 'buy5' ? 100 : mode === 'base' ? 1 : 0;
       if (!x) return rgsErr(req, 'ERR_VAL', 'bad mode', 400);
       const stake = B * x;
+      if (x > 1 && stake > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400); // 超過購買上限
       if (stake > acc.balance) return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
       // 伺服器算結果：每局用加密亂數重新設種子
       const E = NeonEngine, u = new Uint32Array(1); crypto.getRandomValues(u); E.seed(u[0]);
       const ev = []; const r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev);
-      const payout = Math.round(B * r.w) / 100;
+      const rawPay = Math.round(B * r.w) / 100, payout = Math.min(rawPay, maxPayout(ctx.env)), capped = rawPay > payout;
       const roundId = 'neon-' + randomHex(12);
       let after;
       try {
-        after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { mode, bet: B, mult: r.w / 100 } });
+        after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { mode, bet: B, mult: r.w / 100, ...(capped ? { raw_payout: rawPay } : {}) } });
       } catch (e) {
         if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
         if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
@@ -813,7 +822,7 @@ async function rgsHandle(ctx, url, p, method) {
       }
       await db.prepare('UPDATE game_sessions SET round_id = ?, pending_win = ? WHERE token = ?').bind(roundId, payout, gs.token).run();
       // 派彩已入帳，但先回「扣完押注」的餘額，等遊戲演完呼叫 end-round 再顯示含派彩的餘額
-      return rgsJson(req, { balance: bal(Math.round((after - payout) * 100) / 100), round: { active: true, amount: Number(b.amount), mode, payoutMultiplier: r.w, state: ev, betID: roundId } });
+      return rgsJson(req, { balance: bal(Math.round((after - payout) * 100) / 100), round: { active: true, amount: Number(b.amount), mode, payoutMultiplier: capped ? Math.round(payout * 100 / B) : r.w, state: ev, betID: roundId } });
     }
     if (p === '/wallet/end-round') {
       await db.prepare('UPDATE game_sessions SET round_id = NULL, pending_win = 0 WHERE token = ?').bind(gs.token).run();
@@ -854,19 +863,21 @@ const DS_ENGINES = {
 function cryptoRng() { const buf = new Uint32Array(256); let i = 256; return () => { if (i >= 256) { crypto.getRandomValues(buf); i = 0; } return buf[i++] / 4294967296; }; }
 
 async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
-  const bets = lg.bets || DS_BETS;
-  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, user: acc.username, currency: '點' });
+  const bets = allowedBets(lg.bets || DS_BETS);
+  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, max_buy: LIMITS.maxBuy, user: acc.username, currency: '點' });
   if (p === '/ds/play') {
     if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
     const B = Number(b.bet), buy = b.buy == null ? -1 : Number(b.buy);
     if (!bets.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
     let r;
     try { r = DS_ENGINES[lg.ds](B, buy); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
+    if (buy >= 0 && r.cost > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400);
+    const rawWin = r.win; r.win = Math.min(rawWin, maxPayout(c.env));
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
     const roundId = lg.ds + '-' + randomHex(12);
     let after;
     try {
-      after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100 } });
+      after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(rawWin / B * 100) / 100, ...(rawWin > r.win ? { raw_payout: rawWin } : {}) } });
     } catch (e) {
       if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', '額度不足', 400);
       if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);

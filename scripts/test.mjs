@@ -120,8 +120,8 @@ let paid = 0, spins = 0;
 for (let i = 0; i < 20; i++) { const s1 = await ag('/game/demo-slot/spin', { stake: 100 }); if (s1.ok) { paid += s1.payout; spins++; } }
 ok(spins === 20, '代理下注 20 次', spins);
 ok((await ag('/me')).account.balance === agBal0 - 2000 + paid, '額度＝原本 − 下注 + 派彩');
-r = await ag('/game/demo-slot/spin', { stake: 999999 });
-ok(!r.ok && /額度不足/.test(r.message), '額度不夠不能下注', r);
+r = await ag('/game/demo-slot/spin', { stake: 1001 });
+ok(!r.ok && /1,000/.test(r.message), '測試老虎機也受一注 1,000 上限', r);
 const bl = await ag('/bets');
 ok(bl.ok && bl.summary.n === 20 && bl.summary.stake === 2000 && bl.summary.payout === paid, '注單筆數與金額', bl.summary);
 const house = 2000 - paid;
@@ -155,7 +155,25 @@ ok(g.status === 200 && g.j.round && Array.isArray(g.j.round.state) && g.j.balanc
 const neonPay = Math.floor(10 * g.j.round.payoutMultiplier / 100);
 g = await rgs('/wallet/end-round', { sessionID: sid });
 ok(g.j.balance.amount === (nb0 - 10 + neonPay) * 1e6, 'RGS end-round：含派彩', g.j);
+// 限紅：一注最高 1,000 點；購買免費遊戲一次最高 10,000 點
+g = await rgs('/wallet/authenticate', { sessionID: sid });
+ok(Math.max(...g.j.config.betLevels) === 1000e6 && g.j.config.betLevels.includes(1e6), 'NEON 押注級距最高 1,000', g.j.config);
+g = await rgs('/wallet/play', { sessionID: sid, amount: 2000e6, mode: 'base' });
+ok(g.status === 400 && g.j.error === 'ERR_VAL', '超過一注上限（2,000）擋下', g.j);
 g = await rgs('/wallet/play', { sessionID: sid, amount: 5000e6, mode: 'buy6' });
+ok(g.status === 400 && g.j.error === 'ERR_VAL', '舊的最高押注 5,000 不能再用', g.j);
+g = await rgs('/wallet/play', { sessionID: sid, amount: 50e6, mode: 'buy6' });
+ok(g.status === 400 && g.j.error === 'ERR_GLE' && /10,000/.test(g.j.message), '購買花費 25,000 超過 10,000 上限擋下', g.j);
+const nb1 = (await ag('/me')).account.balance;
+g = await rgs('/wallet/play', { sessionID: sid, amount: 100e6, mode: 'buy5' });
+ok(g.status === 200 && g.j.round.mode === 'buy5', '購買花費剛好 10,000 可以買', g.j.error);
+await rgs('/wallet/end-round', { sessionID: sid });
+ok(Math.abs((await ag('/me')).account.balance - (nb1 - 10000 + Math.round(100 * g.j.round.payoutMultiplier) / 100)) < 0.001, '購買 10,000 點扣款與派彩正確');
+// 額度不夠：開一個只有 5 點的會員
+r = await ag('/account', { username: code + 'm9' + sfx, password: 'Pass1234', rates: rates(0), credit: 5 });
+const m9 = await loginAs(code + 'm9' + sfx, 'Pass1234', 'Pass12345');
+const Lm = await m9('/game/launch', { game_id: 'neon-city' });
+g = await rgs('/wallet/play', { sessionID: Lm.token, amount: 10e6, mode: 'base' });
 ok(g.status === 400 && g.j.error === 'ERR_IPB', '額度不夠回 ERR_IPB', g.j);
 g = await rgs('/wallet/play', { sessionID: sid, amount: 7e6, mode: 'base' });
 ok(g.j.error === 'ERR_VAL', '不在級距的押注擋下', g.j);
@@ -170,7 +188,7 @@ ok(r.ok && /op_url=/.test(r.url), '開財神補庫拿到 op_url', r);
 const sid2 = new URL(r.url).searchParams.get('sessionID');
 const ds = async (p, body) => { const x = await fetch(BASE + '/api/rgs/ds' + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://dopeslot.net' }, body: JSON.stringify({ sessionID: sid2, ...body }) }); return x.json(); };
 let d1 = await ds('/auth', {});
-ok(d1.ok && d1.bets.includes(40) && d1.balance === (await ag('/me')).account.balance, 'ds auth', d1);
+ok(d1.ok && d1.bets.includes(40) && Math.max(...d1.bets) === 800 && d1.max_buy === 10000 && d1.balance === (await ag('/me')).account.balance, 'ds auth（級距最高 800、購買上限 10,000）', d1);
 const g1b0 = d1.balance; let g1paid = 0, g1n = 0;
 for (let i = 0; i < 15; i++) { const z = await ds('/play', { bet: 40 }); if (z.ok) { g1paid += z.win; g1n++; ok(Array.isArray(z.round.steps), 'ds play 回 steps'); } }
 const g1bal = (await ag('/me')).account.balance;
@@ -180,7 +198,11 @@ ok(d1.ok && d1.cost === 4000 && d1.round.steps.some((x) => x.type === 'free'), '
 d1 = await ds('/play', { bet: 41 });
 ok(d1.error === 'ERR_VAL', '不在級距擋下', d1);
 d1 = await ds('/play', { bet: 8000, buy: 2 });
-ok(d1.error === 'ERR_IPB', '購買額度不夠', d1);
+ok(d1.error === 'ERR_VAL', '舊的最高押注 8,000 不能再用', d1);
+d1 = await ds('/play', { bet: 120, buy: 0 });
+ok(d1.error === 'ERR_GLE' && /10,000/.test(d1.message), '財神補庫購買 12,000 超過上限擋下', d1);
+d1 = await ds('/play', { bet: 80, buy: 0 });
+ok(d1.ok && d1.cost === 8000, '財神補庫購買 8,000 可以買', d1.error);
 // 小數額度可以收回乾淨
 const agNow = (await ge('/account/' + agId)).account.balance;
 r = await ge('/account/' + agId + '/credit', { amount: -(agNow % 1 || 0.5) });
