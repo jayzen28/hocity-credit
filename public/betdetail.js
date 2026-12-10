@@ -109,6 +109,7 @@ export function detailHtml(b) {
     ${row('輸贏', `<b class="${wl > 0 ? 'win' : wl < 0 ? 'lose' : ''}">${wl > 0 ? '+' : ''}${fmt(wl)}</b>`)}
     ${b.bal_before != null ? row('餘額', `${fmt(b.bal_before)} → ${fmt(b.bal_after)}`) : ''}
     ${d.redrawn ? row('派彩上限', `這一局原本的結果超過單局派彩上限，系統重開了 ${d.redrawn} 次`) : ''}
+    ${d.rtp ? row('RTP 設定', `這一局開獎時後台設定是 ${d.rtp}%`) : ''}
     ${b.ip !== undefined ? row('IP', esc(b.ip || '—')) + row('裝置', `<span class="bua">${esc(b.ua || '—')}</span>`) : ''}
     ${b.replay ? `<div class="bacts"><a class="breplay" href="/play?r=${b.id}" target="_blank" rel="noopener">▶ 重播這一局</a></div>` : ''}
     ${steps ? `<div class="bsteps"><div class="bttl">這一局的過程</div>${steps}</div>` : '<div class="bstep muted" style="margin-top:8px">這筆注單是舊資料，沒有存盤面。</div>'}

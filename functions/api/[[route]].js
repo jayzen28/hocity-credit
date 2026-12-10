@@ -10,6 +10,7 @@ import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
 import { NeonEngine } from '../../lib/neon.js';
 import * as G1 from '../../lib/engines/g1.js';
 import * as G2 from '../../lib/engines/g2.js';
+import { RTP_STATS, RTP_MAX, RTP_MIN, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -709,8 +710,9 @@ route('GET', '/bets', async (ctx) => {
 
 // 派彩上限不讓玩家知道：這一局有沒有因為超過上限重開過（redrawn），只有大股東、股東看得到
 function viewDetail(me, detail) {
-  if (me.level <= LV.SHAREHOLDER) return detail;
-  try { const d = JSON.parse(detail || '{}'); if (d.redrawn == null && d.raw_payout == null) return detail; delete d.redrawn; delete d.raw_payout; return JSON.stringify(d); } catch { return '{}'; }
+  if (me.level === LV.BOSS) return detail;
+  // rtp＝這一局開獎時後台設定的 RTP，只有大股東看得到；redrawn 大股東、股東看得到
+  try { const d = JSON.parse(detail || '{}'); if (d.redrawn == null && d.raw_payout == null && d.rtp == null) return detail; delete d.rtp; if (me.level > LV.SHAREHOLDER) { delete d.redrawn; delete d.raw_payout; } return JSON.stringify(d); } catch { return '{}'; }
 }
 
 // 注單明細：自己的注單，或自己整條線底下的注單。帶完整結果（盤面每一步）；NEON CITY 另外給重播網址
@@ -968,6 +970,51 @@ route('POST', '/game-switch', async (ctx) => {
   return json({ ok: true, id: g.id, off: !!off });
 });
 
+// ---- 後台設定 RTP（只有大股東）：每款遊戲一個目標值，空白＝用遊戲原本的數字。上限 RTP_MAX（97%）寫死在 lib/rtp.js，後台改不了 ----
+const RTP_MODE_NAME = (gameId, mode) => (mode === 'base' ? '主遊戲' : gameId === 'neon-city' ? (mode === 'buy6' ? '購買 6★' : '購買 5★') : '購買「' + (((gameId === 'fortune-gods-vault' ? G1 : G2).BUYS[+mode.slice(3)] || {}).name || mode) + '」');
+let RTP_CACHE = null, RTP_AT = 0;
+async function rtpTargets(db) {
+  if (RTP_CACHE && Date.now() - RTP_AT < 10000) return RTP_CACHE;
+  const m = {};
+  try { const r = await db.prepare("SELECT k, v FROM kv WHERE k LIKE 'rtp:%'").all(); for (const x of r.results || []) { const v = Number(x.v); if (v >= RTP_MIN) m[x.k.slice(4)] = Math.min(v, RTP_MAX); } } catch {}
+  RTP_CACHE = m; RTP_AT = Date.now();
+  return m;
+}
+// 這一注要怎麼調：回傳 { gov, pct }；沒設定就是 { gov: null, pct: 0 }
+async function rtpGov(db, gameId, mode) {
+  const pct = (await rtpTargets(db))[gameId] || 0;
+  return { pct, gov: pct ? govFor((RTP_STATS[gameId] || {})[mode], pct / 100) : null };
+}
+const rnd01 = () => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; };
+route('GET', '/game-rtp', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
+  RTP_CACHE = null;
+  const t = await rtpTargets(ctx.db);
+  return json({ ok: true, max: RTP_MAX, min: RTP_MIN, items: Object.keys(RTP_STATS).filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, ...rtpRange(id),
+    modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })) });
+});
+route('POST', '/game-rtp', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
+  const b = await readJson(ctx.request), id = String(b.game_id || '');
+  if (!RTP_STATS[id] || !LIVE_GAMES[id]) throw new HttpError('找不到這款遊戲', 404);
+  const name = LIVE_GAMES[id].name;
+  if (b.target === null || b.target === undefined || b.target === '') { // 清掉＝用遊戲原本的數字
+    await ctx.db.prepare('DELETE FROM kv WHERE k = ?').bind('rtp:' + id).run();
+    RTP_CACHE = null; await opLog(ctx, me, me.id, 'set_game_rtp', { game: name, target: null });
+    return json({ ok: true, id, target: null });
+  }
+  const v = Math.round(Number(b.target) * 10) / 10;
+  if (!(v > 0)) throw new HttpError('RTP 請填數字，例如 95');
+  if (v > RTP_MAX) throw new HttpError(`為了安全，RTP 最高只能設到 ${RTP_MAX}%`, 400, 'rtp_max');
+  const rg = rtpRange(id);
+  if (v < rg.min || v > rg.max) throw new HttpError(`${name} 可以設定的範圍是 ${rg.min}%～${rg.max}%`, 400, 'rtp_range');
+  await kvSet(ctx.db, 'rtp:' + id, v).run();
+  RTP_CACHE = null; await opLog(ctx, me, me.id, 'set_game_rtp', { game: name, target: v });
+  return json({ ok: true, id, target: v });
+});
+
 route('POST', '/game/launch', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
@@ -1068,7 +1115,9 @@ async function rgsHandle(ctx, url, p, method) {
       // 伺服器算結果：每局用加密亂數重新設種子。結果超過單局派彩上限就作廢重開（最多 200 次，實際上一兩次就會過）
       const E = NeonEngine, u = new Uint32Array(1), cap = lim.maxPayout;
       let ev, r, payout, redrawn = -1;
-      do { crypto.getRandomValues(u); E.seed(u[0]); ev = []; r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev); payout = Math.round(B * r.w) / 100; redrawn++; } while (payout > cap && redrawn < 200);
+      const rt = await rtpGov(db, gs.game_id, mode); // 後台有設定 RTP：照設定值調整（lib/rtp.js）
+      const draw1 = () => { crypto.getRandomValues(u); E.seed(u[0]); const e2 = []; return { ev: e2, r: mode === 'base' ? E.roundBase(e2) : E.roundBuy(mode === 'buy6' ? 6 : 5, e2) }; };
+      do { const o = govDraw(draw1, (o1) => o1.r.w < x * 100, rt.gov, rnd01); ev = o.ev; r = o.r; payout = Math.round(B * r.w) / 100; redrawn++; } while (payout > cap && redrawn < 200);
       if (payout > cap) { // 保險：真的連開 200 次都超過（上限設得比保底還低才會發生），就把贏分等比例縮到上限
         const wCap = Math.round(cap * 100 / B); scaleWins(ev, wCap / r.w); for (const e of ev) if (e.type === 'final') e.payout = wCap;
         r.w = wCap; payout = Math.round(B * wCap) / 100;
@@ -1076,7 +1125,7 @@ async function rgsHandle(ctx, url, p, method) {
       const roundId = 'neon-' + randomHex(12);
       let after;
       try {
-        after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { mode, bet: B, mult: r.w / 100, ...(redrawn ? { redrawn } : {}) }, result: { engine: ENGINE_VER.neon, seed: u[0], events: ev } });
+        after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { mode, bet: B, mult: r.w / 100, ...(redrawn ? { redrawn } : {}), ...(rt.pct ? { rtp: rt.pct } : {}) }, result: { engine: ENGINE_VER.neon, seed: u[0], events: ev } });
       } catch (e) {
         if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
         if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
@@ -1147,7 +1196,8 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     }
     // 結果超過單局派彩上限就作廢重開
     let r, redrawn = -1; const cap = lim.maxPayout;
-    try { do { r = DS_ENGINES[lg.ds](B, buy); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
+    const rt = await rtpGov(c.db, gs.game_id, buy >= 0 ? 'buy' + buy : 'base'); // 後台有設定 RTP：照設定值調整（lib/rtp.js）
+    try { do { r = govDraw(() => DS_ENGINES[lg.ds](B, buy), (o) => o.win < o.cost, rt.gov, rnd01); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
     if (buy >= 0 && r.cost > lim.maxBuy) return rgsErr(req, 'ERR_GLE', buyOver(lim), 400);
     if (r.win > cap) { scaleWins(r.round, cap / r.win); r.win = cap; } // 保險：連開 200 次都超過才會走到這裡
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
@@ -1156,7 +1206,7 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     const roundId = lg.ds + '-' + randomHex(12);
     let after;
     try {
-      after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100, ...(redrawn ? { redrawn } : {}) }, result: { engine: ENGINE_VER[lg.ds], round: r.round } });
+      after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name + (buy >= 0 ? '（購買）' : ''), cat: lg.cat, stake: r.cost, payout: r.win, round_id: roundId, detail: { bet: B, buy, mult: Math.round(r.win / B * 100) / 100, ...(redrawn ? { redrawn } : {}), ...(rt.pct ? { rtp: rt.pct } : {}) }, result: { engine: ENGINE_VER[lg.ds], round: r.round } });
     } catch (e) {
       await clearRid(); // 這一轉沒成立，同一個 rid 之後可以重來
       if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', '額度不足', 400);

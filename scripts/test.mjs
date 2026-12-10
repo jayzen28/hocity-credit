@@ -341,6 +341,38 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
 }
 
 
+// 後台設定 RTP（上限 97% 寫死）
+{
+  const set = async (id, target) => bossOk('/game-rtp', { game_id: id, target });
+  ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
+  for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
+  let li = await bossOk('/game-rtp');
+  ok(li.ok && li.max === 97 && li.items.length === 3 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 3 && x.modes.every((m) => m.rtp > 85 && m.rtp < 97)), 'RTP 清單：3 款、預設都是原本的數字、上限 97', li.items);
+  ok((await set('neon-city', 98)).code === 'rtp_max' && (await set('neon-city', 97.1)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 97% 一律拒絕');
+  ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
+  ok((await bossOk('/game-rtp')).items.every((x) => x.target === null), '被拒絕的設定沒有存進去');
+  ok((await set('night-market-tycoon', 90)).target === 90 && (await set('neon-city', 97)).target === 97, '夜市大亨設 90%、NEON 設 97%');
+  li = await bossOk('/game-rtp');
+  ok(li.items.find((x) => x.id === 'night-market-tycoon').target === 90 && li.items.find((x) => x.id === 'neon-city').target === 97 && li.items.find((x) => x.id === 'fortune-gods-vault').target === null, '設定值讀得回來');
+  const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
+  const p1 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'rt' + Date.now() });
+  const Ln = await ag('/game/launch', { game_id: 'neon-city' });
+  const p2 = await rgs('/wallet/play', { sessionID: Ln.token, amount: 10e6, mode: 'base' }); await rgs('/wallet/end-round', { sessionID: Ln.token });
+  const Lf = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+  const p3 = await rgs('/ds/play', { sessionID: Lf.token, bet: 10, rid: 'rf' + Date.now() });
+  ok(p1.status === 200 && p2.status === 200 && p3.status === 200, '設定後三款都能正常下注', [p1.j, p2.status, p3.j && p3.j.error]);
+  const mine = (await ag('/bets?mine=1')).items.filter((x) => x.id > 0).slice(0, 3);
+  const byGame = (g) => mine.find((x) => x.game_id === g);
+  const bd = async (who, g) => (await who('/bet/' + byGame(g).id)).bet.detail;
+  ok((await bd(bossOk, 'night-market-tycoon')).rtp === 90 && (await bd(bossOk, 'neon-city')).rtp === 97 && (await bd(bossOk, 'fortune-gods-vault')).rtp === undefined, '大股東看注單：看得到這一局的 RTP 設定（沒設定的遊戲沒有）');
+  ok((await bd(ag, 'night-market-tycoon')).rtp === undefined && (await bd(ge, 'neon-city')).rtp === undefined && !JSON.stringify((await ag('/bets?mine=1')).items.slice(0, 3)).includes('"rtp'), '玩家和其他上線看不到 RTP 設定');
+  ok((await set('night-market-tycoon', '')).target === null && (await set('neon-city', null)).target === null, '清空＝改回原本的數字');
+  const p4 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'rt2' + Date.now() });
+  const last = (await ag('/bets?mine=1&game=night-market-tycoon')).items.filter((x) => x.id > 0)[0];
+  ok(p4.status === 200 && (await bossOk('/bet/' + last.id)).bet.detail.rtp === undefined, '改回後的注單沒有 RTP 設定');
+}
+
+
 // 重送保護、斷線續玩
 {
   const Ld = await ag('/game/launch', { game_id: 'night-market-tycoon' });

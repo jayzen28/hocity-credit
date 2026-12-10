@@ -1,5 +1,5 @@
 // 豪彩城 信用版 前端（單頁，手機＋電腦版）
-import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=2';
+import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=3';
 document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
@@ -562,7 +562,7 @@ async function openBet(id) {
 }
 
 // ---------- 紀錄 ----------
-const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', preview_lobby: '預覽前台' };
+const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', preview_lobby: '預覽前台' };
 async function viewLog() {
   const v = document.getElementById('view');
   v.innerHTML = `<h2>我的額度紀錄</h2><div class="card" id="cl">載入中…</div><h2>操作日誌</h2><div class="card" id="ol">載入中…</div>`;
@@ -585,7 +585,37 @@ function viewAcc() {
     </div>`;
   document.getElementById('cp').onclick = () => renderChangePw(false);
   document.getElementById('lo').onclick = async () => { await api('/logout', {}); S.me = null; renderLogin(); };
-  if (a.level === 0) { viewSwitch(); viewFx(); }
+  if (a.level === 0) { viewSwitch(); viewRtp(); viewFx(); }
+}
+// 大股東：每款遊戲的 RTP。空白＝用遊戲原本的數字；上限寫死在伺服器，這裡改不了
+function viewRtp() {
+  const box = document.createElement('div'); box.className = 'card'; box.id = 'rtpCard'; document.getElementById('view').appendChild(box);
+  const load = async (note, noteId) => {
+    let d; try { d = await api('/game-rtp'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    box.innerHTML = `<h3 style="margin:0 0 4px">遊戲 RTP</h3>
+      <div class="muted" style="font-size:13px;line-height:1.5">RTP＝長期下來回給玩家的比例。空白＝用遊戲原本的數字；填了就把這款的主遊戲和購買免費遊戲都調到這個數字。為了安全最高只能設 ${d.max}%（寫死在系統裡，後台改不了）。大約 10 秒內生效，只影響之後的每一注。</div>
+      <div style="margin-top:10px">${d.items.map((x) => `
+        <div class="rtprow" data-rtp-row="${esc(x.id)}" style="padding:10px 0;border-top:1px solid var(--line, rgba(128,128,128,.25))">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="flex:1;min-width:120px;font-weight:700">${esc(x.name)}</div>
+            <span style="font-size:13px;color:${x.target ? 'var(--warn, #e0a030)' : 'var(--ok, #3fb37f)'}" data-rtp-now>${x.target ? `現在：${x.target}%` : '現在：原本的數字'}</span>
+            <span style="display:flex;align-items:center;gap:8px;flex:none;margin-left:auto">
+              <input name="rtp_${esc(x.id)}" inputmode="decimal" placeholder="原本" value="${x.target || ''}" style="width:74px;flex:none">
+              <span class="muted" style="flex:none">%</span>
+              <button class="btn" data-rtp="${esc(x.id)}" style="flex:none;width:auto;padding:6px 14px;font-size:13px">儲存</button>
+            </span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">原本：${x.modes.map((m) => `${esc(m.name)} ${m.rtp}%`.replace('」 ', '」')).join('、')}。可設定 ${x.min}%～${x.max}%。</div>
+          <div class="rtpmsg" style="font-size:13px;margin-top:2px;color:var(--warn, #e0a030)">${noteId === x.id ? esc(note || '') : ''}</div>
+        </div>`).join('')}</div>`;
+    box.querySelectorAll('[data-rtp]').forEach((b) => b.onclick = async () => {
+      const id = b.dataset.rtp, v = box.querySelector(`[name="rtp_${id}"]`).value.trim();
+      b.disabled = true;
+      try { await api('/game-rtp', { game_id: id, target: v === '' ? null : v }); await load(v === '' ? '已改回原本的數字' : '已儲存', id); }
+      catch (e) { b.disabled = false; box.querySelector(`[data-rtp-row="${id}"] .rtpmsg`).textContent = e.message; }
+    });
+  };
+  load();
 }
 // 大股東：遊戲開關。關掉＝維護中，玩家不能進這款、不能下新的一注；已經成立的注單不受影響
 function viewSwitch() {
