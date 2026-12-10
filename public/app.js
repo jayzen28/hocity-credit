@@ -7,6 +7,19 @@ const $toast = document.getElementById('toast');
 const S = { me: null, tab: 'down', parent: null, q: '', newParent: null, preview: null };
 const isDesk = () => window.matchMedia('(min-width: 960px)').matches;
 
+// 深色／淺色（白底黑字），記在這台裝置上
+const THEME_KEY = 'hcc_theme';
+function applyTheme(t) { document.documentElement.dataset.theme = t; document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#ffffff' : '#0b0708'); }
+applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
+const themeBtn = () => `<button class="theme-btn" data-theme-toggle>${document.documentElement.dataset.theme === 'light' ? '深色版' : '白底版'}</button>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-theme-toggle]');
+  if (!b) return;
+  const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  localStorage.setItem(THEME_KEY, t); applyTheme(t);
+  document.querySelectorAll('[data-theme-toggle]').forEach((x) => { x.textContent = t === 'light' ? '深色版' : '白底版'; });
+});
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('zh-TW');
 const dt = (ts) => ts ? new Date(ts * 1000).toLocaleString('zh-TW', { hour12: false }) : '—';
@@ -46,7 +59,7 @@ async function submitting(btn, fn) {
 
 // ---------- 登入 ----------
 function renderLogin(msg) {
-  $app.innerHTML = `<div class="login">
+  $app.innerHTML = `<div class="login">${themeBtn()}
     <div class="logo">豪彩城</div><div class="center muted" style="padding:0 0 18px">信用版 DEMO</div>
     ${msg ? `<div class="card" style="border-color:var(--red2)">${esc(msg)}</div>` : ''}
     <form id="f" class="card">
@@ -94,7 +107,7 @@ function render() {
   if (!tabs.find((x) => x[0] === S.tab)) S.tab = tabs[0][0];
   $app.innerHTML = `
     <div class="top"><div class="in">
-      <div class="brand">豪彩城<small>信用版 DEMO</small></div><div class="sp"></div>
+      <div class="brand">豪彩城<small>信用版 DEMO</small></div><div class="sp"></div>${themeBtn()}
       <div class="who"><b>${esc(a.username)}</b> · ${esc(a.level_name)}${m.line && m.line.code ? ` · 代號 ${esc(m.line.code)}` : ''}<br><span class="muted">手上 <span class="num">${fmt(a.balance)}</span> 點</span></div>
     </div></div>
     <div class="shell">
@@ -353,7 +366,7 @@ function renderLobby(d) {
   $app.innerHTML = `
     <div class="preview-bar">你正在預覽 <b>${esc(d.account.username)}</b>（${esc(d.account.level_name)}）看到的前台，不能代他下注。<button class="btn sm" id="exitPv">離開預覽</button></div>
     <div class="top"><div class="in">
-      <div class="brand">豪彩城</div><div class="sp"></div>
+      <div class="brand">豪彩城</div><div class="sp"></div>${themeBtn()}
       <div class="who"><b>${esc(d.account.username)}</b><br><span class="muted">可用 <span class="num">${fmt(d.account.balance)}</span> 點</span></div>
     </div></div>
     <main class="wrap wide">${lobbyHtml(d)}</main>`;

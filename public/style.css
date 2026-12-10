@@ -118,3 +118,37 @@ table.t.big tr:hover td { background: rgba(232,193,120,.04); }
   .toast { bottom: 30px; }
   .grid3 { grid-template-columns: repeat(6, 1fr); }
 }
+
+/* ---------- 淺色版（白底黑字）：html[data-theme=light] ---------- */
+.theme-btn { background: transparent; border: 1px solid var(--line2); color: var(--gold); border-radius: 99px; padding: 5px 11px; font-size: 13px; margin-right: 10px; white-space: nowrap; }
+.login .theme-btn { position: fixed; top: 14px; right: 14px; margin: 0; }
+html[data-theme=light] {
+  --bg: #f4f5f7; --panel: #ffffff; --panel2: #ffffff;
+  --line: #e2e5ea; --line2: #cdd2da;
+  --gold: #9a6a12; --gold2: #7a4f00; --red: #c4142e; --red2: #d62839;
+  --text: #1c1f24; --muted: #6b7280; --ok: #15803d; --warn: #b45309;
+}
+html[data-theme=light] body { background: var(--bg); }
+html[data-theme=light] .top { background: rgba(255,255,255,.95); }
+html[data-theme=light] .stat { background: #f8f9fb; }
+html[data-theme=light] .tabs { background: #ffffff; }
+html[data-theme=light] input, html[data-theme=light] select, html[data-theme=light] .prefixed { background: #ffffff; }
+html[data-theme=light] .prefixed span { background: #f3ead8; }
+html[data-theme=light] .btn { background: linear-gradient(180deg, #e9c46a, #d9a84a); color: #2a1a08; }
+html[data-theme=light] .btn.ghost { background: #fff; color: var(--gold2); }
+html[data-theme=light] .btn.red { background: linear-gradient(180deg, #e0303f, #b3122b); color: #fff; }
+html[data-theme=light] .card { background: #ffffff; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+html[data-theme=light] .toast { background: #1c1f24; color: #fff; }
+html[data-theme=light] .modal { background: rgba(0,0,0,.35); }
+html[data-theme=light] .preview-bar { background: #fff4d6; color: #6b4600; }
+html[data-theme=light] table.t.big tr:hover td { background: #f8f9fb; }
+html[data-theme=light] .badge.active { border-color: rgba(21,128,61,.35); }
+@media (min-width: 960px) {
+  html[data-theme=light] .shell .tabs { background: transparent; }
+  html[data-theme=light] .shell .tabs button.on { background: #fbf4e4; }
+}
+@media (max-width: 520px) {
+  .brand small { display: none; }
+  .theme-btn { margin-right: 0; padding: 4px 9px; font-size: 12px; }
+  .who { white-space: nowrap; font-size: 12px; }
+}
