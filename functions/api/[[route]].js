@@ -542,3 +542,158 @@ route('GET', '/op-log', async (ctx) => {
     WHERE o.path LIKE ? OR t.path LIKE ? ORDER BY l.id DESC LIMIT 200`).bind(me.path + '%', me.path + '%').all()).results;
   return json({ ok: true, items: rows });
 });
+
+// ============ 下注／錢包 ============
+// 所有遊戲（自家 DopeSlot、測試遊戲、之後的外部廠商轉接器）都走 settleRound：
+// 一個交易裡扣下注、加派彩、寫額度紀錄、寫注單（含上線占成／退水快照）。額度不夠整筆不成立。
+async function betSnapshot(db, acc, cat) {
+  const ids = pathIds(acc);
+  const anc = (await db.prepare(`SELECT id, level, share_pct FROM accounts WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results;
+  const rr = (await db.prepare(`SELECT account_id, pct FROM rebate_rates WHERE cat = ? AND account_id IN (${ids.map(() => '?').join(',')})`).bind(cat, ...ids).all()).results;
+  const rate = Object.fromEntries(rr.map((r) => [r.account_id, r.pct]));
+  const snap = { a: [null, null, null, null, null, null], s: [100, 0, 0, 0, 0], r: [0, 0, 0, 0, 0, 0] };
+  for (const x of anc) {
+    if (x.level >= 1) { snap.a[x.level] = x.id; snap.r[x.level] = rate[x.id] || 0; }
+    // 下注者自己那一層的占成不算（例：代理自己下注，他那份給上線）
+    if (x.level >= 1 && x.level <= 3 && x.level < acc.level) snap.s[x.level] = x.share_pct || 0;
+  }
+  return snap;
+}
+
+async function settleRound(ctx, acc, { provider, game_id, game_name, cat, stake, payout, round_id, detail }) {
+  if (!canBet(acc.level)) throw new HttpError(LEVELS[acc.level] + '帳號不能下注', 403);
+  const eff = await effectiveStatus(ctx.db, acc);
+  if (eff !== 'active') throw new HttpError(eff === 'nobet' ? '帳號停押中，暫時不能下注' : '帳號狀態不允許下注', 403, 'nobet');
+  if (!Number.isInteger(stake) || stake <= 0) throw new HttpError('下注金額不正確');
+  if (!Number.isInteger(payout) || payout < 0) throw new HttpError('派彩金額不正確');
+  const cur = await ctx.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first();
+  if (stake > cur.balance) throw new HttpError(`額度不足，目前可用 ${cur.balance}`, 400, 'insufficient');
+  const snap = await betSnapshot(ctx.db, acc, cat);
+  const t = now();
+  const bal = '(SELECT balance FROM accounts WHERE id = ?)';
+  const stmts = [
+    ctx.db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').bind(stake, acc.id),
+    ctx.db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'bet', ?, ${bal}, ?, ?, ?)`).bind(acc.id, -stake, acc.id, acc.id, game_name + ' 下注', t),
+  ];
+  if (payout > 0) stmts.push(
+    ctx.db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').bind(payout, acc.id),
+    ctx.db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'win', ?, ${bal}, ?, ?, ?)`).bind(acc.id, payout, acc.id, acc.id, game_name + ' 派彩', t),
+  );
+  stmts.push(ctx.db.prepare(`INSERT INTO bets (round_id, account_id, level, a1, a2, a3, a4, a5, s1, s2, s3, r1, r2, r3, r4, r5,
+      provider, game_id, game_name, cat, stake, payout, status, detail, created_at, settled_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'settled',?,?,?)`)
+    .bind(round_id, acc.id, acc.level, snap.a[1], snap.a[2], snap.a[3], snap.a[4], snap.a[5], snap.s[1], snap.s[2], snap.s[3],
+      snap.r[1], snap.r[2], snap.r[3], snap.r[4], snap.r[5], provider, game_id, game_name, cat, stake, payout, JSON.stringify(detail || {}), t, t));
+  await ctx.db.batch(stmts);
+  const after = await ctx.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first();
+  return after.balance;
+}
+
+// 測試老虎機：結果由伺服器算（RTP 約 95%），讓信用盤在 DopeSlot 遊戲接上前就能真的下注、出報表
+const DEMO_SLOT = [ // [倍數, 機率, 圖示]
+  [50, 0.002, '7'], [10, 0.01, '💎'], [5, 0.03, '🔔'], [3, 0.033, '🍉'], [2, 0.1, '🍋'], [1, 0.2, '🍒'], [0.5, 0.2, '⭐'],
+];
+const DEMO_ICONS = ['7', '💎', '🔔', '🍉', '🍋', '🍒', '⭐'];
+function rand01() { const u = new Uint32Array(1); crypto.getRandomValues(u); return u[0] / 2 ** 32; }
+function demoSpin() {
+  let x = rand01(), mult = 0, icon = null;
+  for (const [m, p, ic] of DEMO_SLOT) { if (x < p) { mult = m; icon = ic; break; } x -= p; }
+  let reels;
+  if (icon) reels = [icon, icon, icon];
+  else { // 沒中：三格不能一樣
+    do { reels = [0, 1, 2].map(() => DEMO_ICONS[Math.floor(rand01() * DEMO_ICONS.length)]); } while (reels[0] === reels[1] && reels[1] === reels[2]);
+  }
+  return { mult, reels };
+}
+
+route('POST', '/game/demo-slot/spin', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
+  const b = await readJson(ctx.request);
+  const stake = Number(b.stake);
+  if (!Number.isInteger(stake) || stake < 1 || stake > 1000000) throw new HttpError('每注 1～1,000,000 點');
+  const { mult, reels } = demoSpin();
+  const payout = Math.floor(stake * mult);
+  const balance = await settleRound(ctx, me, {
+    provider: 'demo', game_id: 'demo-slot', game_name: '測試老虎機', cat: 'slot',
+    stake, payout, round_id: 'demo-' + randomHex(12), detail: { reels, mult },
+  });
+  return json({ ok: true, reels, mult, payout, balance });
+});
+
+// ============ 注單／報表 ============
+const TZ = 8 * 3600; // 以台北時間切日
+function dayRange(url) {
+  const today = new Date(Date.now() + TZ * 1000).toISOString().slice(0, 10);
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  const from = re.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : today;
+  const to = re.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : from;
+  const start = Date.parse(from + 'T00:00:00Z') / 1000 - TZ;
+  const end = Date.parse(to + 'T00:00:00Z') / 1000 - TZ + 86400;
+  if (!(end > start) || end - start > 92 * 86400) throw new HttpError('日期區間最多 92 天');
+  return { from, to, start, end };
+}
+// 某帳號整條線（含自己）的注單條件
+function lineCond(acc) {
+  if (acc.level === LV.BOSS) return { sql: '1=1', args: [] };
+  return { sql: `b.a${acc.level} = ?`, args: [acc.id] };
+}
+
+route('GET', '/bets', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const sp = ctx.url.searchParams;
+  const id = Number(sp.get('account') || me.id);
+  const acc = id === me.id ? me : await requireInMyLine(ctx.db, me, id);
+  const { from, to, start, end } = dayRange(ctx.url);
+  const c = lineCond(acc);
+  let where = `${c.sql} AND b.created_at >= ? AND b.created_at < ?`;
+  const args = [...c.args, start, end];
+  const u = (sp.get('user') || '').trim();
+  if (u) { where += ' AND p.username = ?'; args.push(u); }
+  const page = Math.max(1, Number(sp.get('page') || 1) | 0), size = 50;
+  const sum = await ctx.db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(b.stake),0) stake, COALESCE(SUM(b.payout),0) payout
+    FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where}`).bind(...args).first();
+  const rows = (await ctx.db.prepare(`SELECT b.id, b.round_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at, p.username, p.level
+    FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where} ORDER BY b.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
+  return json({ ok: true, account: publicAccount(acc), from, to, page, size, summary: sum, items: rows.map((r) => ({ ...r, level_name: LEVELS[r.level] })) });
+});
+
+// 下線報表：看某個帳號（預設自己）底下每個直屬下線整條線的下注、輸贏、退水、這個帳號的占成輸贏
+route('GET', '/report', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const id = Number(ctx.url.searchParams.get('parent') || me.id);
+  const p = id === me.id ? me : await requireInMyLine(ctx.db, me, id);
+  const { from, to, start, end } = dayRange(ctx.url);
+  const v = p.level;
+  // 這個帳號的實拿占成 %：大股東 100 − s1；第 1～3 層 s_v − s_(v+1)（s4 視為 0）；會員以下沒有
+  const cut = v === 0 ? '(100 - b.s1)' : v === 1 ? '(b.s1 - b.s2)' : v === 2 ? '(b.s2 - b.s3)' : v === 3 ? 'b.s3' : '0';
+  const c = lineCond(p);
+  const childCol = v < 5 ? `b.a${v + 1}` : 'NULL';
+  const childRate = v < 5 ? `b.r${v + 1}` : '0';
+  const selfRate = v >= 1 ? `b.r${v}` : '0';
+  const rows = (await ctx.db.prepare(`SELECT ${childCol} AS child_id, COUNT(*) n, SUM(b.stake) stake, SUM(b.payout) payout,
+      SUM(b.stake * (CASE WHEN ${childCol} IS NULL THEN ${selfRate} ELSE ${childRate} END)) / 100.0 rebate,
+      SUM((b.stake - b.payout) * ${cut}) / 100.0 my_share
+    FROM bets b WHERE ${c.sql} AND b.created_at >= ? AND b.created_at < ? GROUP BY ${childCol}`).bind(...c.args, start, end).all()).results;
+  const ids = rows.map((r) => r.child_id).filter((x) => x != null);
+  const names = ids.length ? Object.fromEntries((await ctx.db.prepare(`SELECT id, username, nickname, level FROM accounts WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results.map((a) => [a.id, a])) : {};
+  const items = rows.map((r) => {
+    const a = r.child_id != null ? names[r.child_id] : p;
+    return {
+      id: a ? a.id : r.child_id, self: r.child_id == null, username: a ? a.username : '?', nickname: a ? a.nickname : '',
+      level: a ? a.level : null, level_name: a ? LEVELS[a.level] : '', can_have_children: a ? canHaveChildren(a.level) : false,
+      n: r.n, stake: r.stake, payout: r.payout, win_loss: r.payout - r.stake,
+      rebate: Math.round(r.rebate * 100) / 100, my_share: Math.round(r.my_share * 100) / 100,
+    };
+  }).sort((x, y) => (x.self ? -1 : y.self ? 1 : y.stake - x.stake));
+  const total = items.reduce((t, x) => ({ n: t.n + x.n, stake: t.stake + x.stake, payout: t.payout + x.payout, win_loss: t.win_loss + x.win_loss, rebate: t.rebate + x.rebate, my_share: t.my_share + x.my_share }), { n: 0, stake: 0, payout: 0, win_loss: 0, rebate: 0, my_share: 0 });
+  total.rebate = Math.round(total.rebate * 100) / 100; total.my_share = Math.round(total.my_share * 100) / 100;
+  // 麵包屑：從我到 p
+  const crumbs = [];
+  for (const pid of pathIds(p)) {
+    if (pathIds(me).includes(pid) && pid !== me.id) continue;
+    const a = pid === p.id ? p : await getAccount(ctx.db, pid);
+    crumbs.push({ id: a.id, username: a.username, level_name: LEVELS[a.level] });
+  }
+  return json({ ok: true, account: publicAccount(p), from, to, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
+});

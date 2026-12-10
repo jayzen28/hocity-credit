@@ -154,3 +154,31 @@ html[data-theme=light] .badge.active { border-color: rgba(21,128,61,.35); }
 }
 .formerr { margin: 10px 0 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--red2); color: var(--red2); background: rgba(220,40,60,.08); font-size: 14px; }
 a { color: var(--gold); }
+/* 報表／注單 */
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 10px; overflow: hidden; margin: 4px 0 6px; }
+.seg button { background: none; border: 0; color: var(--muted); padding: 8px 16px; font-size: 14px; }
+.seg button.on { background: var(--gold); color: #1a1206; font-weight: 700; }
+.filt { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; align-items: end; }
+.filt label { margin-top: 0; }
+.filt .quick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.filt > .btn { grid-column: 1 / -1; }
+.filt > div:has(input[name=user]) { grid-column: 1 / -1; }
+#rv .card { overflow-x: auto; }
+#rv td.acts { white-space: nowrap; text-align: right; }
+#rv td.acts .btn + .btn { margin-left: 6px; }
+tr.tot td { font-weight: 700; border-top: 2px solid var(--line2); }
+.slot-reels { display: flex; justify-content: center; gap: 10px; margin: 16px 0 8px; }
+.slot-reels span { width: 78px; height: 90px; display: grid; place-items: center; font-size: 42px; font-weight: 800; color: var(--gold2); background: var(--bg); border: 1px solid var(--line2); border-radius: 14px; }
+.slot-reels span.spin { animation: reelspin .25s linear infinite; opacity: .6; }
+@keyframes reelspin { 0% { transform: translateY(-6px); } 50% { transform: translateY(6px); } 100% { transform: translateY(-6px); } }
+.demo-tile { display: grid; place-items: center; background: linear-gradient(160deg, #3a1d05, #12080a); }
+.demo-reels { font-size: 22px; font-weight: 800; color: var(--gold2); }
+@media (min-width: 960px) {
+  .filt { display: flex; flex-wrap: wrap; align-items: flex-end; }
+  .filt > div { width: 180px; }
+  .filt .quick { width: auto; padding-bottom: 4px; }
+  .filt > .btn { width: auto; padding-left: 28px; padding-right: 28px; }
+}
+@media (max-width: 520px) { .tabs button { font-size: 12px; padding: 12px 2px 14px; } }
+.filt input { width: 100%; min-width: 0; box-sizing: border-box; }
+.filt > div { min-width: 0; }

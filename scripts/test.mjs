@@ -110,6 +110,34 @@ ok(!r.ok && /下線占成/.test(r.message), '不能把總代占成調低到比�
 r = await sh('/account/' + geId + '/settings', { share_pct: 70, rates: { slot: 1.9 } });
 ok(r.ok, '調總代占成/退水', r);
 
+// 下注（測試老虎機）、注單、報表
+r = await ge('/game/demo-slot/spin', { stake: 100 });
+ok(!r.ok, '總代不能下注', r);
+r = await fr('/game/demo-slot/spin', { stake: 100 });
+ok(!r.ok && /停押/.test(r.message), '上線停押時好友不能下注', r);
+const agBal0 = (await ag('/me')).account.balance;
+let paid = 0, spins = 0;
+for (let i = 0; i < 20; i++) { const s1 = await ag('/game/demo-slot/spin', { stake: 100 }); if (s1.ok) { paid += s1.payout; spins++; } }
+ok(spins === 20, '代理下注 20 次', spins);
+ok((await ag('/me')).account.balance === agBal0 - 2000 + paid, '額度＝原本 − 下注 + 派彩');
+r = await ag('/game/demo-slot/spin', { stake: 999999 });
+ok(!r.ok && /額度不足/.test(r.message), '額度不夠不能下注', r);
+const bl = await ag('/bets');
+ok(bl.ok && bl.summary.n === 20 && bl.summary.stake === 2000 && bl.summary.payout === paid, '注單筆數與金額', bl.summary);
+const house = 2000 - paid;
+const rb = await bossOk('/report');
+const rbRow = rb.items.find((x) => x.id === shId);
+ok(rbRow && rbRow.stake === 2000 && Math.abs(rbRow.my_share - house * 0.2) < 0.01 && Math.abs(rbRow.rebate - 40) < 0.01, '大股東報表：占成 20%、退水 2%', rbRow);
+const rg = await ge('/report');
+const rgRow = rg.items.find((x) => x.id === agId);
+ok(rgRow && Math.abs(rgRow.my_share - house * 0.7) < 0.01, '總代報表：代理自己下注，代理那份給總代（70%）', rgRow);
+const ra = await ag('/report');
+ok(ra.items.length === 1 && ra.items[0].self && ra.total.my_share === 0, '代理報表：自己下注列、自己不占成', ra.items);
+const rx = await bossOk('/report?parent=' + geId);
+ok(rx.ok && rx.crumbs.length === 3 && rx.items[0].id === agId, '報表往下鑽', rx.crumbs);
+r = await mb('/report?parent=' + shId);
+ok(!r.ok, '看不到上線的報表', r);
+
 // 凍結整條線
 r = await bossOk('/account/' + shId + '/status', { status: 'frozen' });
 ok(r.ok, '凍結股東');
