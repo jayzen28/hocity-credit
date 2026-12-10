@@ -1040,14 +1040,16 @@ route('GET', '/game-rtp', async (ctx) => {
   if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
   RTP_CACHE = null;
   const t = await rtpTargets(ctx.db);
-  return json({ ok: true, max: RTP_MAX, min: RTP_MIN, items: Object.keys(RTP_STATS).filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, ...rtpRange(id),
-    modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })) });
+  return json({ ok: true, max: RTP_MAX, min: RTP_MIN, items: [...Object.keys(RTP_STATS).filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, ...rtpRange(id),
+    modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })),
+    ...BJ_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主注', rtp: BJ_BASE_RTP }] }))] });
 });
 route('POST', '/game-rtp', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
   const b = await readJson(ctx.request), id = String(b.game_id || '');
-  if (!RTP_STATS[id] || !LIVE_GAMES[id]) throw new HttpError('找不到這款遊戲', 404);
+  const isBj = BJ_IDS.includes(id);
+  if ((!RTP_STATS[id] && !isBj) || !LIVE_GAMES[id]) throw new HttpError('找不到這款遊戲', 404);
   const name = LIVE_GAMES[id].name;
   if (b.target === null || b.target === undefined || b.target === '') { // 清掉＝用遊戲原本的數字
     await ctx.db.prepare('DELETE FROM kv WHERE k = ?').bind('rtp:' + id).run();
@@ -1057,7 +1059,7 @@ route('POST', '/game-rtp', async (ctx) => {
   const v = Math.round(Number(b.target) * 10) / 10;
   if (!(v > 0)) throw new HttpError('RTP 請填數字，例如 95');
   if (v > RTP_MAX) throw new HttpError(`為了安全，RTP 最高只能設到 ${RTP_MAX}%`, 400, 'rtp_max');
-  const rg = rtpRange(id);
+  const rg = isBj ? { min: RTP_MIN, max: RTP_MAX } : rtpRange(id);
   if (v < rg.min || v > rg.max) throw new HttpError(`${name} 可以設定的範圍是 ${rg.min}%～${rg.max}%`, 400, 'rtp_range');
   await kvSet(ctx.db, 'rtp:' + id, v).run();
   RTP_CACHE = null; await opLog(ctx, me, me.id, 'set_game_rtp', { game: name, target: v });
@@ -1345,7 +1347,14 @@ async function tbHandle(c, req, p, b, gs, acc, eff, lg, lim) {
 // 水位：環境變數 BJ_RTP（例 94）；不設＝完全照牌靴順序發（約 99.7／98.6／98.3%）。
 const BJ_IDS = Object.keys(BJ_VARIANT);
 const bjIdle = (env) => { const v = Number(env && env.BJ_IDLE_SEC); return v >= 0 && env.BJ_IDLE_SEC !== undefined && env.BJ_IDLE_SEC !== '' ? v : 300; };
-const bjPct = (env) => { const v = Number(env && env.BJ_RTP); return v >= 75 && v < 99 ? v : 0; };
+// 水位（返還率）：跟官網試玩同一檔 94%；大股東在後台「遊戲 RTP」可以逐款改（80～97%）。環境變數 BJ_RTP 可以換掉預設（0＝完全照牌靴順序發，測試用）
+const BJ_BASE_RTP = 94;
+async function bjPct(c, gid) {
+  const t = (await rtpTargets(c.db))[gid];
+  if (t) return { pct: t, set: true };
+  const e = c.env && c.env.BJ_RTP, v = Number(e);
+  return { pct: e !== undefined && e !== '' ? (v >= 75 && v < 99 ? v : 0) : BJ_BASE_RTP, set: false };
+}
 function bjCfg(lim) {
   const t = tbCfg(lim), one = Math.abs(lim.v - 1) < 1e-9;
   return { chips: t.chips, min: t.min, max: lim.maxBet, sideMax: one ? Math.min(200, lim.maxBet) : Math.max(t.min, Math.min(lim.maxBet, niceNear(200 / lim.v))) };
@@ -1377,7 +1386,7 @@ async function bjCommit(c, acc, gid, lg, row, st, cost) {
   }
   const idle = JSON.stringify({ open: 0, id: st.id, n: st.n, t: now() });
   return settleRound(c, acc, { provider: 'dopeslot', game_id: gid, game_name: lg.name, cat: lg.cat, stake: st.stake, payout: st.win, round_id: st.id, held: true, holdNow: cost,
-    detail: { bj: st.v, n: st.hands.length, mult: Math.round(st.win / st.stake * 100) / 100, ...(st.auto ? { auto: 1 } : {}), ...(st.k ? { rtp: bjPct(c.env) } : {}) },
+    detail: { bj: st.v, n: st.hands.length, mult: Math.round(st.win / st.stake * 100) / 100, ...(st.auto ? { auto: 1 } : {}), ...(st.rtp ? { rtp: st.rtp } : {}) },
     result: { engine: ENGINE_VER.bj, bj: st.v, ...bjResult(st) }, post: bjSaveStmts(c.db, acc.id, gid, row, idle) });
 }
 // 太久沒回來的局：剩下的手停牌、結算
@@ -1447,7 +1456,8 @@ async function bjHandle(c, req, p, b, gs, acc, eff, lg, lim) {
       if (!bet.main) throw bjBad('還沒有下注');
       cost = Math.round((bet.main + bet.pp + bet.t3) * 100) / 100;
       if (cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
-      st = bjDeal(v, bjK(v, bjPct(c.env)), bet, rng, 'bj' + v + '-' + randomHex(12), now());
+      const wl = await bjPct(c, gid);
+      st = bjDeal(v, bjK(v, wl.pct), bet, rng, 'bj' + v + '-' + randomHex(12), now()); if (wl.set) st.rtp = wl.pct;
     } else {
       if (!st0 || !st0.open) return rgsErr(req, 'ERR_VAL', '沒有進行中的牌局', 400);
       st = st0; cost = bjAct(st, String(b.m || ''), !!b.yes, rng, now());

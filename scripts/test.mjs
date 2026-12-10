@@ -499,6 +499,16 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
       name + '：打 6 局，發牌先扣注金、結束前看不到暗牌、上一局沒打完不能再發；結束後額度＝扣注金＋派彩，一局一張注單（有荷官與每一手的牌）', { good, held, hidden, twice, n, len: last.length, bad, bd });
   }
   ok((await ge('/bj/sweep', { idle: 0 })).code === 'forbidden', '代為停牌結算只有大股東能手動執行');
+  // 21 點的水位：預設跟官網同一檔，大股東可以在後台改，上限 97
+  {
+    const set = (id, target) => bossOk('/game-rtp', { game_id: id, target });
+    const hi = await set('blackjack', 98), lo = await set('blackjack', 70), okSet = await set('blackjack', 90), li = (await bossOk('/game-rtp')).items.find((x) => x.id === 'blackjack');
+    const L = await ag('/game/launch', { game_id: 'blackjack' }), S = { sessionID: L.token }; let z = await rgs('/bj/deal', { ...S, main: 10, rid: 'rtp-' + Date.now() }), g = 0;
+    while (z.j.ok && z.j.round.phase !== 'done' && g++ < 12) z = z.j.round.phase === 'ins' ? await rgs('/bj/act', { ...S, m: 'I', yes: false, rid: 'ri' + g + Date.now() }) : await rgs('/bj/act', { ...S, m: 'S', rid: 'rs' + g + Date.now() });
+    const last = (await ag('/bets?mine=1&game=blackjack')).items.filter((x) => x.id > 0), mine = (await ag('/bet/' + last[0].id)).bet, seen = (await bossOk('/bet/' + last[0].id)).bet;
+    const clr = await set('blackjack', null), li2 = (await bossOk('/game-rtp')).items.find((x) => x.id === 'blackjack');
+    ok(hi.code === 'rtp_max' && lo.code === 'rtp_range' && okSet.ok && li.target === 90 && li.max === 97 && li.modes[0].rtp === 94 && z.j.ok && mine.detail.rtp === undefined && seen.detail.rtp === 90 && clr.ok && li2.target === null, '21 點水位：後台可設 80～97（98 被拒絕），設定只有大股東在注單上看得到，清掉回到原本', { hi, lo, okSet, li, mine: mine.detail, seen: seen.detail, clr, li2 });
+  }
 }
 ok((await ag('/lobby')).games.filter((x) => x.live).length === 28, '大廳有 28 款可以玩');
 
@@ -550,7 +560,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 28, '大廳有 28
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 97 && li.items.length === 17 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：17 款、預設都是原本的數字、上限 97', li.items);
+  ok(li.ok && li.max === 97 && li.items.length === 20 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：20 款（含 21 點 3 款）、預設都是原本的數字、上限 97', li.items);
   ok((await set('neon-city', 98)).code === 'rtp_max' && (await set('neon-city', 97.1)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 97% 一律拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
   ok((await bossOk('/game-rtp')).items.every((x) => x.target === null), '被拒絕的設定沒有存進去');
