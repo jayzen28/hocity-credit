@@ -1576,7 +1576,7 @@ async function rcHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     const settled = await rcSettleMine(c, acc, gid, lg, k, secret, ms);
     const q = rcQ(bjParse(await bjRow(c.db, acc.id, gid))), balance = settled.length ? (await c.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first()).balance : acc.balance;
     const out = { ok: true, now: ms, balance, tickets: q.map(pub), settled, seeds: await rcRevealed(k, secret, ms, p === '/rc/auth' ? 7 : 1) };
-    if (p === '/rc/auth') Object.assign(out, { user: acc.username, currency: '點', game: k, min: cfg.min, max: cfg.max, chips: cfg.chips, max_round: cfg.maxRound, max_pay: cfg.maxPay, race_cap: cfg.raceCap, slot_sec: T.slot, bet_sec: T.bet, run_sec: T.run, close_ms: RC_CLOSE_MS });
+    if (p === '/rc/auth') Object.assign(out, { user: acc.username, currency: '點', game: k, min: cfg.min, max: cfg.max, chips: cfg.chips, max_round: cfg.maxRound, max_pay: cfg.maxPay, slot_sec: T.slot, bet_sec: T.bet, run_sec: T.run, close_ms: RC_CLOSE_MS });
     return rgsJson(req, out);
   }
   if (p !== '/rc/bet') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
@@ -1675,7 +1675,7 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const openRound = async () => { const row = await bjRow(c.db, acc.id, gid), st = bjParse(row); return { row, st: st && st.open ? st : null }; };
   if (p === '/mn/auth') {
     const { st } = k === 'mary' ? await openRound() : { st: null };
-    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: cfg.bets, max_n: cfg.maxN, cap: cfg.cap, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
+    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
   }
   if (p !== '/mn/play' && p !== '/mn/double' && p !== '/mn/take') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
   if (p !== '/mn/play' && k !== 'mary') return rgsErr(req, 'ERR_VAL', '這款遊戲沒有這個動作', 400);
@@ -1702,7 +1702,7 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     if (!pick) return rgsErr(req, 'ERR_VAL', '請選大或小', 400);
     const { row, st } = await openRound();
     if (!st) return rgsErr(req, 'ERR_VAL', '沒有可以比倍的贏分', 400);
-    if (st.win * 2 > cfg.cap + 1e-6) return rgsErr(req, 'ERR_VAL', '已達派彩上限，無法比倍', 400);
+    if (st.win * 2 > cfg.cap + 1e-6) return rgsErr(req, 'ERR_VAL', '這一局不能再比倍了', 400);
     if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
     const d = maryDouble(pick, rng), was = st.win;
     st.dbl = [...st.dbl, { pick, n: d.n, res: d.res, from: was }];

@@ -552,7 +552,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   { // 小瑪莉
     const MARY = (await import('../lib/engines/mn_mary.js')).make(), gid = 'little-mary';
     const L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/mn/auth', S), b0 = await bal();
-    ok(L.ok && /op_url=.*rgs%2Fmn/.test(L.url) && au.j.ok && au.j.game === 'mary' && au.j.unit === 10 && au.j.max_c === 99 && au.j.cap > 0 && au.j.round === null && au.j.balance === b0, '小瑪莉：可以進遊戲；每分 10 點、每種水果最多 99 分', { L, au: au.j });
+    ok(L.ok && /op_url=.*rgs%2Fmn/.test(L.url) && au.j.ok && au.j.game === 'mary' && au.j.unit === 10 && au.j.max_c === 99 && au.j.cap === undefined && au.j.round === null && au.j.balance === b0, '小瑪莉：可以進遊戲；每分 10 點、每種水果最多 99 分', { L, au: au.j });
     const e = [await rgs('/mn/play', { ...S, bets: {} }), await rgs('/mn/play', { ...S, bets: { A: 100 } }), await rgs('/mn/play', { ...S, bets: { A: 1.5 } }), await rgs('/mn/play', { ...S, bets: { Z: 1 } }), await rgs('/mn/double', { ...S, pick: 'big' })];
     ok(e.every((x) => x.j.error === 'ERR_VAL') && (await bal()) === b0, '小瑪莉：沒押、超過 99 分、小數、沒有的水果、沒贏分卻比倍都拒絕', e.map((x) => x.j.error + ':' + x.j.message));
     const B = { A: 3, O: 2, M: 2, B: 1, W: 1, S: 1, 7: 1, R: 1 }; let exp = b0, good = true, why = null, n = 0, rounds = [], seen = { take: 0, auto: 0, dw: 0, dl: 0 };
