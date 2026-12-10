@@ -1,4 +1,6 @@
 // 遊戲分頁：/play?g=<遊戲 id>。向伺服器要一次進遊戲的憑證，把遊戲放進下面的框；「注單」面板蓋在遊戲上面，遊戲不關。
+import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=2';
+document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 const GAME = q.get('g') || '';
@@ -66,26 +68,14 @@ window.addEventListener('message', (e) => { if (e.data === 'dopeslot-close') { w
 
 // ---------- 注單面板 ----------
 const P = { scope: 'this', back: '0', page: 1, n: 0, loading: false };
-const MODE = { base: '主遊戲', buy5: '購買免費遊戲 5★', buy6: '購買免費遊戲 6★' };
-function describe(x) {
-  let d = {}; try { d = JSON.parse(x.detail || '{}'); } catch {}
-  const mode = d.reels ? d.reels.join(' ') : d.mode ? (MODE[d.mode] || d.mode) : (d.buy != null && d.buy >= 0) ? '購買免費遊戲' : '主遊戲';
-  return { mode, mult: d.mult != null ? 'x' + fmt(d.mult) : '' };
-}
 function rowHtml(x) {
-  const d = describe(x), wl = x.payout - x.stake;
-  return `<div class="bet" data-bet>
-    <div class="r1"><span class="t">${P.back === '0' ? tw(x.created_at) : tw(x.created_at, true).slice(5)}</span>${P.scope === 'all' ? `<span class="g">${esc(x.game_name)}</span>` : `<span class="g">${esc(d.mode)}</span>`}<span class="wl">${sgn(wl)}</span></div>
-    <div class="r2">下注 <span class="num">${fmt(x.stake)}</span> · 派彩 <span class="num">${fmt(x.payout)}</span>${x.payout > 0 && d.mult ? ` · ${esc(d.mult)}` : ''}</div>
-    <div class="more">
-      <div><span>注單號</span><span>${esc(x.round_id)}</span></div>
-      <div><span>時間</span><span>${tw(x.created_at, true)}</span></div>
-      <div><span>遊戲</span><span>${esc(x.game_name)}</span></div>
-      <div><span>內容</span><span>${esc(d.mode)}${x.payout > 0 ? (d.mult ? '，中獎 ' + esc(d.mult) : '，中獎') : '，未中獎'}</span></div>
-      <div><span>下注</span><span class="num">${fmt(x.stake)} 點</span></div>
-      <div><span>派彩</span><span class="num">${fmt(x.payout)} 點</span></div>
-      <div><span>輸贏</span><span>${sgn(wl)}</span></div>
-    </div></div>`;
+  let det = {}; try { det = JSON.parse(x.detail || '{}'); } catch {}
+  const X = { ...x, detail: det }, wl = x.payout - x.stake;
+  return `<div class="bet" data-bet="${x.id}">
+    <div class="r1"><span class="t">${P.back === '0' ? tw(x.created_at) : tw(x.created_at, true).slice(5)}</span>${P.scope === 'all' ? `<span class="g">${esc(x.game_name)}</span>` : ''}<span class="wl">${sgn(wl)}</span></div>
+    <div class="r2">下注 <span class="num">${fmt(x.stake)}</span> · 派彩 <span class="num">${fmt(x.payout)}</span> · ${esc(summary(X))}</div>
+    <div class="r2 no">${esc(x.bet_no || '')}</div>
+    <div class="more"></div></div>`;
 }
 async function loadBets(reset) {
   if (P.loading) return;
@@ -114,7 +104,16 @@ function openPanel() { P.scope = 'this'; P.back = '0'; setSeg('segGame', 'this')
 function closePanel() { $('panel').classList.add('hidden'); }
 $('betsBtn').onclick = () => $('panel').classList.contains('hidden') ? openPanel() : closePanel();
 $('pclose').onclick = closePanel;
-$('plist').addEventListener('click', (e) => { const b = e.target.closest('[data-bet]'); if (b) b.classList.toggle('open'); });
+// 點一筆：展開這一局的完整明細（第一次點才去拿）
+$('plist').addEventListener('click', async (e) => {
+  if (e.target.closest('a')) return;
+  const b = e.target.closest('[data-bet]'); if (!b) return;
+  const more = b.querySelector('.more');
+  if (b.classList.toggle('open') && !more.dataset.ok) {
+    more.textContent = '載入中…';
+    try { const d = await api('/bet/' + b.dataset.bet); more.innerHTML = detailHtml(d.bet); more.dataset.ok = '1'; } catch (err) { more.textContent = err.message; }
+  }
+});
 for (const [id, key] of [['segGame', 'scope'], ['segDay', 'back']]) {
   $(id).querySelectorAll('button').forEach((b) => b.onclick = () => {
     $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
@@ -122,5 +121,16 @@ for (const [id, key] of [['segGame', 'scope'], ['segDay', 'back']]) {
   });
 }
 
+// 重播模式：/play?r=<注單 id>，用遊戲本身的重播畫面把那一局再播一次，不扣額度
+async function replay(id) {
+  $('betsBtn').classList.add('hidden');
+  try {
+    const d = await api('/bet/' + id);
+    if (!d.bet.replay) return cover('這筆注單沒有重播，可以在注單明細看每一步的盤面。', [toLobby]);
+    dead = true; // 重播不需要檢查視窗是否有效
+    $('gname').textContent = '重播 · ' + (d.bet.bet_no || ''); document.title = '重播 ' + (d.bet.bet_no || '') + ' · 豪彩城';
+    $('gf').src = d.bet.replay; $('cover').classList.add('hidden');
+  } catch (e) { cover(e.status === 401 ? '請先登入，才能看重播。' : e.message, [e.status === 401 ? { text: '去登入', href: '/', gold: true } : toLobby]); }
+}
 if (q.get('s') === '1') $('back').classList.remove('hidden'); // 瀏覽器擋新分頁、改在原頁開的時候才給「回大廳」
-if (!GAME) cover('沒有指定遊戲。', [toLobby]); else launch();
+if (q.get('r')) replay(q.get('r')); else if (!GAME) cover('沒有指定遊戲。', [toLobby]); else launch();

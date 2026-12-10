@@ -241,6 +241,30 @@ ok(mbAll.ok && mbAll.summary.n > myb.summary.n && mbAll.items.every((x) => x.use
 myb = await ag('/bets?mine=1&game=super-777');
 ok(myb.ok && myb.summary.n === 0, '沒玩過的遊戲注單是空的', myb.summary);
 
+// 注單號、完整結果、明細、重播
+const nbl2 = await ag('/bets?mine=1&game=neon-city');
+const bet0 = nbl2.items[0];
+ok(new RegExp('^' + code.toUpperCase() + '\\d{6}-\\d{6}$').test(bet0.bet_no), '注單號＝股東代號＋日期＋流水號', bet0.bet_no);
+const nos = (await ag('/bets?mine=1')).items.map((x) => x.bet_no);
+ok(new Set(nos).size === nos.length && nos.every(Boolean), '注單號不重複', nos.slice(0, 3));
+let bdt = await ag('/bet/' + bet0.id);
+ok(bdt.ok && bdt.bet.bet_no === bet0.bet_no && Array.isArray(bdt.bet.result.events) && bdt.bet.result.seed === undefined && bdt.bet.result.events.some((e) => e.type === 'final'), '明細帶完整事件（不外流種子）', bdt.bet && Object.keys(bdt.bet));
+ok(Math.abs(bdt.bet.bal_after - (bdt.bet.bal_before - bdt.bet.stake + bdt.bet.payout)) < 0.001, '明細有下注前後餘額且對得起來', { a: bdt.bet.bal_before, b: bdt.bet.bal_after });
+ok(bdt.bet.ip === undefined && /replay=true/.test(bdt.bet.replay) && bdt.bet.replay.includes('event=' + bet0.round_id), '玩家看自己的明細沒有 IP，有重播網址', bdt.bet.replay);
+const upv = await ge('/bet/' + bet0.id);
+ok(upv.ok && upv.bet.ip !== undefined && upv.bet.username === agMe.account.username, '上線看得到下線注單明細與 IP', upv.bet && upv.bet.ip);
+ok(!(await fr('/bet/' + bet0.id)).ok, '不相干的帳號看不到這筆注單');
+const byNo = await ge('/bets?no=' + bet0.bet_no.toLowerCase());
+ok(byNo.ok && byNo.items.length === 1 && byNo.items[0].id === bet0.id, '上線用注單號搜尋', byNo.summary);
+ok((await fr('/bets?no=' + bet0.bet_no)).items.length === 0, '別條線用注單號搜不到');
+const rpl = await fetch(BASE + '/api/rgs/bet/replay/neon-city/1/base/' + bet0.round_id, { headers: { origin: 'https://dopeslot.net' } });
+const rpj = await rpl.json();
+ok(rpl.status === 200 && rpl.headers.get('access-control-allow-origin') === 'https://dopeslot.net' && JSON.stringify(rpj.state) === JSON.stringify(bdt.bet.result.events), '重播接口回同一局的事件', rpl.status);
+ok((await fetch(BASE + '/api/rgs/bet/replay/neon-city/1/base/neon-000000000000', { headers: { origin: 'https://dopeslot.net' } })).status === 404, '亂猜的局號重播不到');
+const g1row = (await ag('/bets?mine=1&game=fortune-gods-vault')).items[0];
+bdt = await ag('/bet/' + g1row.id);
+ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === null, '財神補庫明細帶每一步盤面', bdt.bet && bdt.bet.result && Object.keys(bdt.bet.result));
+
 // 單一登入：同帳號在別處登入，舊登入和舊的遊戲憑證都失效；登出也讓遊戲憑證失效
 const Lk = await ag('/game/launch', { game_id: 'neon-city' });
 const ag2 = await loginAs(agMe.account.username, 'Pass12345');

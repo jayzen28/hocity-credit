@@ -35,11 +35,9 @@ body { display: flex; flex-direction: column; height: 100dvh; }
 .bet .g { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bet .wl { margin-left: auto; font-weight: 700; white-space: nowrap; }
 .bet .r2 { color: #cbb9a4; font-size: 13px; margin-top: 2px; }
-.bet .more { display: none; margin-top: 8px; background: #1a1210; border: 1px solid #2c201a; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.bet .more { display: none; margin-top: 8px; background: #1a1210; border: 1px solid #2c201a; border-radius: 8px; padding: 8px 10px; font-size: 13px; cursor: default; }
+.bet .r2.no { font-size: 11px; color: #8a7a68; font-variant-numeric: tabular-nums; }
 .bet.open .more { display: block; }
-.bet .more div { display: flex; gap: 10px; padding: 2px 0; }
-.bet .more span:first-child { color: #a8957f; min-width: 64px; }
-.bet .more span:last-child { word-break: break-all; }
 .win { color: #5fd38a; } .lose { color: #ff7b6b; } .even { color: #cbb9a4; }
 .pmsg { text-align: center; color: #a8957f; padding: 28px 0; }
 .pmore { display: block; margin: 12px auto 0; }

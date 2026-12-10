@@ -1,10 +1,12 @@
 // 豪彩城 信用版 前端（單頁，手機＋電腦版）
+import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=2';
+document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
 const $sheet = document.getElementById('sheet');
 const $toast = document.getElementById('toast');
 
-const S = { me: null, tab: 'down', parent: null, q: '', newParent: null, preview: null, rep: { mode: null, from: '', to: '', parent: null, account: null, user: '', page: 1 } };
+const S = { me: null, tab: 'down', parent: null, q: '', newParent: null, preview: null, rep: { mode: null, from: '', to: '', parent: null, account: null, user: '', no: '', page: 1 } };
 const isDesk = () => window.matchMedia('(min-width: 960px)').matches;
 
 // 深色／淺色（白底黑字），記在這台裝置上
@@ -479,14 +481,15 @@ async function viewRep() {
     <form class="card filt" id="rf">
       <div><label>從</label><input type="date" name="from" value="${R.from}"></div>
       <div><label>到</label><input type="date" name="to" value="${R.to}"></div>
-      ${R.mode === 'bets' ? `<div><label>玩家帳號（可空白）</label><input name="user" value="${esc(R.user)}" placeholder="全部"></div>` : ''}
+      ${R.mode === 'bets' ? `<div><label>玩家帳號（可空白）</label><input name="user" value="${esc(R.user)}" placeholder="全部"></div>
+        <div><label>注單號（有填就只找這一筆）</label><input name="no" value="${esc(R.no || '')}" placeholder="例 TE261210-000123" autocapitalize="characters"></div>` : ''}
       <div class="quick"><button type="button" class="btn ghost sm" data-q="0">今天</button><button type="button" class="btn ghost sm" data-q="1">昨天</button><button type="button" class="btn ghost sm" data-q="7">近 7 天</button><button type="button" class="btn ghost sm" data-q="30">近 30 天</button></div>
       <button class="btn">查詢</button>
     </form>
     <div id="rv"><div class="center muted">載入中…</div></div>`;
   v.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { R.mode = b.dataset.mode; R.page = 1; viewRep(); });
   const f = document.getElementById('rf');
-  f.onsubmit = (e) => { e.preventDefault(); const o = formData(f); R.from = o.from; R.to = o.to || o.from; if (o.user !== undefined) R.user = o.user.trim(); R.page = 1; viewRep(); };
+  f.onsubmit = (e) => { e.preventDefault(); const o = formData(f); R.from = o.from; R.to = o.to || o.from; if (o.user !== undefined) R.user = o.user.trim(); if (o.no !== undefined) R.no = o.no.trim(); R.page = 1; viewRep(); };
   f.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => {
     const n = Number(b.dataset.q);
     if (n === 1) { R.from = daysAgo(1); R.to = daysAgo(1); } else { R.from = n ? daysAgo(n - 1) : today(); R.to = today(); }
@@ -526,7 +529,8 @@ async function loadReport(rv) {
 }
 async function loadBets(rv) {
   const R = S.rep;
-  const d = await api(`/bets?account=${R.account || ''}&from=${R.from}&to=${R.to}&user=${encodeURIComponent(R.user || '')}&page=${R.page}`);
+  const d = await api(`/bets?account=${R.account || ''}&from=${R.from}&to=${R.to}&user=${encodeURIComponent(R.user || '')}&no=${encodeURIComponent(R.no || '')}&page=${R.page}`);
+  const P = (x) => { let det = {}; try { det = JSON.parse(x.detail); } catch {} return { ...x, detail: det }; };
   const s = d.summary, pages = Math.max(1, Math.ceil(s.n / d.size));
   rv.innerHTML = `
     <div class="crumbs">${R.account && R.account !== S.me.account.id ? `範圍：<b>${esc(d.account.username)}</b>（${esc(d.account.level_name)}）整條線 · <a href="#" id="allb">改看我整條線</a>` : '範圍：我整條線'}${R.user ? ` · 玩家 <b>${esc(R.user)}</b>` : ''}</div>
@@ -535,16 +539,25 @@ async function loadBets(rv) {
       <div class="stat"><div class="k">下注額</div><div class="v num">${fmt(s.stake)}</div></div>
       <div class="stat"><div class="k">會員輸贏</div><div class="v">${sgn(s.payout - s.stake)}</div></div>
     </div>
-    <div class="card">${!d.items.length ? '<div class="center muted">這段期間沒有注單</div>' : !isDesk() ? d.items.map((x) => { let det = {}; try { det = JSON.parse(x.detail); } catch {} return `
-      <div class="item"><div class="main"><div class="name">${esc(x.game_name)} <span class="muted" style="font-size:12px;font-weight:400">${dt(x.created_at)}</span></div>
-        <div class="sub">${esc(x.username)}（${esc(x.level_name)}）· 下注 <span class="num">${fmt(x.stake)}</span> · 派彩 <span class="num">${fmt(x.payout)}</span>${det.reels ? ' · ' + esc(det.reels.join(' ')) : ''}</div></div>
-        <div class="acts" style="justify-content:center">${sgn(x.payout - x.stake)}</div></div>`; }).join('') : `<table class="t"><tr><th>時間</th><th>玩家</th><th>遊戲</th><th class="r">下注</th><th class="r">派彩</th><th class="r">輸贏</th><th>結果</th></tr>
-      ${d.items.map((x) => { let det = {}; try { det = JSON.parse(x.detail); } catch {} return `<tr><td>${dt(x.created_at)}</td><td>${esc(x.username)} <span class="muted">${esc(x.level_name)}</span></td><td>${esc(x.game_name)}</td>
-        <td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r">${sgn(x.payout - x.stake)}</td><td>${det.reels ? esc(det.reels.join(' ')) : ''}<div class="hint">${esc(x.round_id)}</div></td></tr>`; }).join('')}</table>`}</div>
+    <div class="card">${!d.items.length ? `<div class="center muted">${R.no ? '找不到這個注單號' : '這段期間沒有注單'}</div>` : !isDesk() ? d.items.map((x) => `
+      <div class="item betrow" data-bet="${x.id}"><div class="main"><div class="name">${esc(x.game_name)} <span class="muted" style="font-size:12px;font-weight:400">${dt(x.created_at)}</span></div>
+        <div class="sub">${esc(x.username)}（${esc(x.level_name)}）· 下注 <span class="num">${fmt(x.stake)}</span> · 派彩 <span class="num">${fmt(x.payout)}</span></div>
+        <div class="sub">${esc(summary(P(x)))} · <span class="num">${esc(x.bet_no || '')}</span></div></div>
+        <div class="acts" style="justify-content:center">${sgn(x.payout - x.stake)}</div></div>`).join('') : `<table class="t"><tr><th>時間</th><th>注單號</th><th>玩家</th><th>遊戲</th><th class="r">下注</th><th class="r">派彩</th><th class="r">輸贏</th><th>結果</th><th></th></tr>
+      ${d.items.map((x) => `<tr class="betrow" data-bet="${x.id}"><td>${dt(x.created_at)}</td><td class="num">${esc(x.bet_no || '—')}</td><td>${esc(x.username)} <span class="muted">${esc(x.level_name)}</span></td><td>${esc(x.game_name)}</td>
+        <td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r">${sgn(x.payout - x.stake)}</td><td>${esc(summary(P(x)))}</td><td><button class="btn ghost sm">明細</button></td></tr>`).join('')}</table>`}</div>
     ${pages > 1 ? `<div class="row" style="justify-content:center;gap:10px;align-items:center"><button class="btn ghost sm" id="pp" ${R.page <= 1 ? 'disabled' : ''}>上一頁</button><span class="muted">${R.page} / ${pages}</span><button class="btn ghost sm" id="np" ${R.page >= pages ? 'disabled' : ''}>下一頁</button></div>` : ''}`;
+  rv.querySelectorAll('[data-bet]').forEach((el) => el.onclick = () => openBet(el.dataset.bet));
   const all = document.getElementById('allb'); if (all) all.onclick = (e) => { e.preventDefault(); R.account = null; R.user = ''; viewRep(); };
   const pp = document.getElementById('pp'); if (pp) pp.onclick = () => { R.page--; viewRep(); };
   const np = document.getElementById('np'); if (np) np.onclick = () => { R.page++; viewRep(); };
+}
+
+// 注單明細（盤面每一步、下注前後餘額；NEON CITY 可重播）
+async function openBet(id) {
+  openModal('<h2>注單明細</h2><div id="bdv" class="center muted">載入中…</div>');
+  try { const d = await api('/bet/' + id); document.getElementById('bdv').className = ''; document.getElementById('bdv').innerHTML = detailHtml(d.bet); }
+  catch (e) { document.getElementById('bdv').textContent = e.message; }
 }
 
 // ---------- 紀錄 ----------
