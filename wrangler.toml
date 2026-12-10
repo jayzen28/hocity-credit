@@ -1,0 +1,8 @@
+name = "hocity-credit"
+pages_build_output_dir = "public"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hocity-credit"
+database_id = "6a6fc66d-bfb0-4e76-9534-56dec8ebd8aa"

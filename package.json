@@ -1,0 +1,13 @@
+{
+  "name": "hocity-credit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler pages dev",
+    "db:init:local": "wrangler d1 execute hocity-credit --local --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute hocity-credit --remote --file=schema.sql",
+    "deploy": "wrangler pages deploy",
+    "test": "node scripts/test.mjs"
+  },
+  "devDependencies": { "wrangler": "^4" }
+}

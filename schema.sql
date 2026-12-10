@@ -1,0 +1,84 @@
+-- 豪彩城 信用盤 資料庫（Cloudflare D1 / SQLite）
+-- 金額單位：點（整數）。幣值（1 點 = 多少錢）由大股東替每個股東設定，整條線沿用。
+-- 層級 level：0 大股東、1 股東、2 總代、3 代理、4 會員、5 好友。只能開「下一層」，不能跳級。
+-- 能下注：代理、會員、好友（level >= 3）。
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id   INTEGER REFERENCES accounts(id),
+  level       INTEGER NOT NULL CHECK (level BETWEEN 0 AND 5),
+  path        TEXT    NOT NULL DEFAULT '',          -- 祖先鏈，例：/1/5/23/（含自己）
+  username    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  nickname    TEXT    NOT NULL DEFAULT '',
+  pass_hash   TEXT    NOT NULL,
+  pass_salt   TEXT    NOT NULL,
+  must_change_pw INTEGER NOT NULL DEFAULT 1,
+  status      TEXT    NOT NULL DEFAULT 'active',    -- active 正常 | nobet 停押 | frozen 凍結 | disabled 停用
+  balance     INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), -- 手上的額度（還沒分給下線、還沒輸掉的）
+  share_pct   REAL    NOT NULL DEFAULT 0 CHECK (share_pct BETWEEN 0 AND 100), -- 累計占成（上線設）
+  unit_value  REAL,                                 -- 幣值：只設在股東上，下線沿用
+  note        TEXT    NOT NULL DEFAULT '',
+  created_by  INTEGER,
+  created_at  INTEGER NOT NULL,
+  last_login_at INTEGER,
+  last_ip     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_accounts_parent ON accounts(parent_id);
+CREATE INDEX IF NOT EXISTS idx_accounts_path ON accounts(path);
+
+-- 退水：每個帳號 × 遊戲類別的 %（上線設，不能高於上線自己的）
+CREATE TABLE IF NOT EXISTS rebate_rates (
+  account_id  INTEGER NOT NULL,
+  cat         TEXT    NOT NULL,
+  pct         REAL    NOT NULL DEFAULT 0 CHECK (pct >= 0 AND pct <= 100),
+  PRIMARY KEY (account_id, cat)
+);
+
+-- 額度帳本：每一筆額度變動都要寫。type = system 系統加（只有開發端）| give 給下線 | take 收回 | receive 上線給 | return 被收回 | bet | win | refund | adjust
+CREATE TABLE IF NOT EXISTS credit_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id  INTEGER NOT NULL,
+  type        TEXT    NOT NULL,
+  amount      INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  counterpart INTEGER,           -- 對方帳號
+  operator_id INTEGER,           -- 操作人
+  memo        TEXT    NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_credit_log_acc ON credit_log(account_id, id);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token       TEXT    PRIMARY KEY,
+  account_id  INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_acc ON sessions(account_id);
+
+CREATE TABLE IF NOT EXISTS login_fail (
+  key    TEXT PRIMARY KEY,
+  count  INTEGER NOT NULL,
+  until  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id  INTEGER NOT NULL,
+  ip          TEXT,
+  ua          TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_log_acc ON login_log(account_id, id);
+
+-- 操作日誌：誰對哪個帳號做了什麼
+CREATE TABLE IF NOT EXISTS op_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  operator_id INTEGER NOT NULL,
+  target_id   INTEGER,
+  action      TEXT    NOT NULL,
+  detail      TEXT    NOT NULL DEFAULT '{}',
+  ip          TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_op_log_target ON op_log(target_id, id);
