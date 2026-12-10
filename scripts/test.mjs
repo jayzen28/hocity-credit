@@ -510,7 +510,40 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
     ok(hi.code === 'rtp_max' && lo.code === 'rtp_range' && okSet.ok && li.target === 90 && li.max === 97 && li.modes[0].rtp === 94 && z.j.ok && mine.detail.rtp === undefined && seen.detail.rtp === 90 && clr.ok && li2.target === null, '21 點水位：後台可設 80～97（98 被拒絕），設定只有大股東在注單上看得到，清掉回到原本', { hi, lo, okSet, li, mine: mine.detail, seen: seen.detail, clr, li2 });
   }
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 28, '大廳有 28 款可以玩');
+// 賽馬、賽艇、賽車：每 5 分鐘一場、所有人同一場。下注先扣注金，停止下注後才公布這一場的結果，跑完才派彩（一人一場一張注單）
+// 本機要在 .dev.vars 加 RC_TEST=1 才能把賽事時鐘往後撥
+{
+  await ge('/account/' + agId + '/credit', { amount: 5000, memo: '測賽馬賽艇' });
+  const bal = async () => (await ge('/account/' + agId)).account.balance;
+  let shift = 0; const clock = async (t) => { const c = await bossOk('/rc/clock', { shift_ms: shift }); if (t == null || !c.ok) return c; shift += Math.round(t - c.now); return bossOk('/rc/clock', { shift_ms: shift }); };
+  const c0 = await clock();
+  ok(c0.ok, '賽馬賽艇：本機可以撥賽事時鐘（.dev.vars 要有 RC_TEST=1）', c0);
+  for (const [gid, name, k, file] of c0.ok ? [['dope-derby', 'DOPE DERBY 賽馬', 'horse', 'rc_horse'], ['dope-boat', '極速賽艇', 'boat', 'rc_boat'], ['dope-racing', '俠盜賽車手', 'car', 'rc_car']] : []) {
+    const E = await import(`../lib/engines/${file}.js`), seeds = {}; E.OP.seed = (h, i) => seeds[h + ':' + i] || null; // 跟遊戲畫面一樣：只知道伺服器公布過的結果
+    const take = (j) => { let n = 0; for (const [key, v] of Object.entries(j.seeds || {})) if (seeds[key] !== v) { seeds[key] = v; n++; } if (n) E.resetPlans(); };
+    const S0 = Math.ceil(((await clock()).now + 1000) / 300e3) * 300e3; await clock(S0 + 5000);
+    const h = Math.floor(S0 / 3600e3), i = Math.round((S0 - h * 3600e3) / 300e3), KEY = h + ':' + i;
+    const L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/rc/auth', S), b0 = await bal(); take(au.j);
+    ok(L.ok && /op_url=.*rgs%2Frc/.test(L.url) && au.j.ok && au.j.game === k && au.j.min === 10 && au.j.max === 1000 && au.j.max_round === 10000 && au.j.max_pay === 30000 && au.j.balance === b0 && !(KEY in au.j.seeds) && Object.keys(au.j.seeds).length >= 84,
+      name + '：可以進遊戲；一注 10～1,000、一場最多 10,000；正在下注的這一場拿不到結果', { L, au: { ...au.j, seeds: Object.keys(au.j.seeds || {}).length } });
+    const race = () => E.hourPlan(h).races[i], R0 = race();
+    const picks = k === 'car' ? [['S', [0, 'B']], ['N', [2, 7]], ['GS', ['O']]] : [['W', [0]], ['Q', [0, 2]], ['E', [1, 0]]];
+    const bets = picks.map(([type, sel], n) => ({ type, sel, stake: [100, 50, 20][n], odds: E.betOdds(R0, type, sel) }));
+    const e1 = await rgs('/rc/bet', { ...S, h, i, bets: [{ ...bets[0], stake: 5 }] }), e2 = await rgs('/rc/bet', { ...S, h, i, bets: [{ ...bets[0], stake: 1001 }] }), e3 = await rgs('/rc/bet', { ...S, h, i, bets: [{ ...bets[0], odds: bets[0].odds + 1 }] }), e4 = await rgs('/rc/bet', { ...S, h, i: (i + 1) % 12, bets: [bets[0]] }), e5 = await rgs('/rc/bet', { ...S, h, i, bets: [bets[0], { ...bets[1], stake: 3 }] });
+    const rid = 'rc-' + gid + Date.now(), z = await rgs('/rc/bet', { ...S, h, i, bets, rid }), z2 = await rgs('/rc/bet', { ...S, h, i, bets, rid }), b1 = await bal();
+    ok([e1, e2, e3, e4, e5].every((x) => x.j.error === 'ERR_VAL') && z.j.ok && z.j.added.length === 3 && JSON.stringify(z2.j) === JSON.stringify(z.j) && b1 === b0 - 170 && z.j.balance === b1, name + '：不合規定的注都拒絕；一次下 3 注，當下扣 170；同一筆重送不會多扣', { e: [e1, e2, e3, e4, e5].map((x) => x.j.error + ':' + x.j.message), z: z.j, b0, b1 });
+    await clock(S0 + 185000 - 1000); const late = await rgs('/rc/bet', { ...S, h, i, bets: [bets[0]] }), s1 = await rgs('/rc/state', S);
+    await clock(S0 + 185000 + 1000); const s2 = await rgs('/rc/state', S); take(s2.j); const RR = race();
+    ok(late.j.error === 'ERR_VAL' && !(KEY in s1.j.seeds) && /^[0-9a-f]{32}$/.test(s2.j.seeds[KEY] || '') && !RR.pending && s2.j.settled.length === 0 && s2.j.balance === b1 && bets.every((b) => Math.abs(E.betOdds(RR, b.type, b.sel) - b.odds) < 1e-9), name + '：停止下注前 1 秒就不收；停止下注後才拿得到這一場的結果，比賽中不派彩', { late: late.j, s2: { ...s2.j, seeds: s2.j.seeds[KEY] } });
+    await clock(S0 + 270000 + 1500); const s3 = await rgs('/rc/state', S), s4 = await rgs('/rc/state', S), b2 = await bal();
+    const exp = Math.round(bets.reduce((a, b) => a + (E.betWins(RR, b.type, b.sel) ? Math.round(b.stake * b.odds * 100) / 100 : 0), 0) * 100) / 100;
+    const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = (await ag('/bet/' + last[0].id)).bet;
+    ok(s3.j.settled.length === 1 && Math.abs(s3.j.settled[0].payout - exp) < 0.001 && Math.abs(b2 - (b1 + exp)) < 0.001 && s4.j.settled.length === 0 && s4.j.tickets.length === 0 && last.length === 1 && bd.stake === 170 && Math.abs(bd.payout - exp) < 0.001 && bd.game_name === name && bd.detail.rc === k && bd.detail.n === 3 && bd.bet_no && bd.result.rank.length === (k === 'car' ? 10 : RR.entrants.length) && bd.result.tickets.length === 3 && bd.result.tickets.every((t) => t.lab && t.od > 1),
+      name + `：跑完才派彩（押 170、派 ${exp}），照賽果自己算一次對得上；一場一張注單，有名次與每一注`, { s3: { ...s3.j, seeds: 0 }, exp, b1, b2, bd });
+  }
+  if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 31, '大廳有 31 款可以玩');
 
 
 // 遊戲開關（維護）
@@ -518,7 +551,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 28, '大廳有 28
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 30 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋28 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 33 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋31 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });

@@ -27,6 +27,7 @@ export function modeName(x) {
   if (d.lt) return (LT_UNIT[d.lt] || ((n) => `${n} 期`))(d.n || 1);
   if (d.tb) return `押 ${d.n || 1} 門`;
   if (d.bj) return d.n > 1 ? `分牌，共 ${d.n} 手` : '一手牌';
+  if (d.rc) return `下 ${d.n || 1} 注`;
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -36,7 +37,7 @@ export function summary(x) {
   const d = x.detail || {};
   if (d.reels) return d.reels.join(' ');
   if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
-  if (d.lt) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
+  if (d.lt || d.rc) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
   if (d.tb || d.bj) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
@@ -378,13 +379,28 @@ function bjSteps(r) {
   return out.join('');
 }
 
+// ---- 賽馬、賽艇、賽車：哪一場、名次、這一場下的每一注（玩法、賠率、押多少、中多少） ----
+function rcSteps(r) {
+  const out = [], rank = r.rank || [], tk = r.tickets || [], unit = r.rc === 'car' ? '號車' : '號';
+  out.push(`<div class="bstep hd">${r.at ? tw(r.at / 1000).slice(5, 16) + ' 開始下注的那一場　' : ''}${esc(r.label || '')}${r.cond ? '　' + esc(r.cond) : ''}</div>`);
+  if (r.rc === 'car') out.push(`<div class="bstep">名次（第 1 到第 ${rank.length} 名）：${rank.map((x) => `<b>${esc(x.no)}</b>`).join('、')} ${unit}</div>`);
+  else rank.forEach((x, i) => out.push(`<div class="bstep">第 ${i + 1} 名　<b>${esc(x.no)}</b> ${unit}${x.name ? '　' + esc(x.name) : ''}</div>`));
+  if (r.extra) out.push(`<div class="bstep">${esc(r.extra)}</div>`);
+  out.push('<div class="bstep hd">這一場下的注</div>');
+  let wins = 0, sum = 0;
+  tk.forEach((t) => { if (t.w > 0) wins++; sum += t.w || 0; out.push(`<div class="bstep">${t.t ? `<span class="muted">${tw(t.t).slice(11)}</span>　` : ''}<b>${esc(t.lab)}</b>　賠率 ${fmt(t.od)}　押 ${fmt(t.st)}　${hitTag(t.w)}</div>`); });
+  out.push(`<div class="bstep fin">共 ${tk.length} 注，中 ${wins} 注，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
   const row = (k, v) => `<div class="brow"><span>${k}</span><span>${v}</span></div>`;
   let steps = '';
   try {
-    if (r.tickets) steps = scSteps(r);
+    if (r.rc) steps = rcSteps(r);
+    else if (r.tickets) steps = scSteps(r);
     else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
     else if (r.tb && TB_OUT[r.tb]) steps = tbSteps(r);
     else if (r.bj && r.hands) steps = bjSteps(r);
