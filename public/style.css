@@ -73,7 +73,7 @@ table.t th { color: var(--muted); font-weight: 400; }
 
 .modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; justify-content: center; }
 .sheet { width: 100%; max-width: 760px; max-height: 92vh; overflow: auto; background: var(--panel); border-top: 1px solid var(--line2); border-radius: 18px 18px 0 0; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
-.sheet .close { float: right; }
+.sheet .close { float: right; position: sticky; top: 0; z-index: 3; background: var(--panel); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 30; background: #2b1b1c; border: 1px solid var(--line2); color: var(--text); padding: 10px 16px; border-radius: 10px; max-width: 90vw; }
 .toast.err { border-color: var(--red2); }
 .login { max-width: 380px; margin: 12vh auto 0; padding: 0 16px; }
