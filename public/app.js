@@ -95,14 +95,15 @@ function renderChangePw(forced) {
 async function boot() {
   try { S.me = await api('/me'); } catch { return; }
   if (S.me.must_change_pw) return renderChangePw(true);
+  S.tab = tabsFor(S.me.account)[0][0];
   render();
 }
 
 function tabsFor(a) {
   const t = [];
+  if (a.can_bet) t.push(['game', '遊戲大廳']); // 能下注的帳號，大廳放第一個、登入先看到
   if (a.can_have_children) t.push(['down', '下線管理'], ['new', '開帳號']);
   t.push(['rep', '報表注單']);
-  if (a.can_bet) t.push(['game', '遊戲大廳']);
   t.push(['log', '紀錄'], ['acc', '我的帳號']);
   return t;
 }
