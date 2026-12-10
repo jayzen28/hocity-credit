@@ -16,6 +16,7 @@ export async function onRequest(ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api/, '') || '/';
   const method = request.method;
+  maybeArchive(ctx); // 舊盤面封存：有流量時順便做，不影響這次請求
   // 遊戲（dopeslot.net）呼叫的 RGS 接口：跨網域，用 token 驗身分，錯誤用 Stake 的錯誤碼
   if (path.startsWith('/rgs/')) return rgsHandle(ctx, url, path.slice(4), method);
   try {
@@ -713,16 +714,93 @@ function viewDetail(me, detail) {
 }
 
 // 注單明細：自己的注單，或自己整條線底下的注單。帶完整結果（盤面每一步）；NEON CITY 另外給重播網址
+// ---- 舊盤面封存 ----
+// 主庫（D1）只留最近 30 天的盤面過程；更舊的打包壓縮搬到 R2（env.ARCHIVE），bets.arch_key 記在哪個檔。
+// 金額、注單號、摘要（detail）永遠留在主庫，報表不受影響；查舊注單明細或重播時再從封存檔拿回來。
+// Pages 沒有排程，所以是「有請求進來時順便做」：每 10 分鐘最多一批（有積壓時每分鐘一批），一批 500 筆。
+const ARCH_BATCH = 500;
+const archAfterSec = (env) => (env && env.ARCHIVE_AFTER_SEC != null && env.ARCHIVE_AFTER_SEC !== '' ? Number(env.ARCHIVE_AFTER_SEC) : 30 * 86400);
+const gzip = (str) => new Response(new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+const gunzip = (buf) => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+const kvSet = (db, k, v) => db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, String(v));
+async function archiveBatch(env) {
+  const db = env.DB, bucket = env.ARCHIVE;
+  if (!db || !bucket) return { moved: 0, skipped: 'no_bucket' };
+  const cutoff = now() - archAfterSec(env);
+  const st = await db.prepare("SELECT v FROM kv WHERE k = 'arch_upto'").first();
+  const upto = st ? Number(st.v) || 0 : 0;
+  // 先只看下一筆夠不夠舊（一筆就知道要不要做），不夠舊就什麼都不做
+  const nx = await db.prepare('SELECT created_at FROM bets WHERE id > ? ORDER BY id LIMIT 1').bind(upto).first();
+  if (!nx || nx.created_at >= cutoff) return { moved: 0, upto };
+  let rows = (await db.prepare('SELECT id, created_at, result FROM bets WHERE id > ? ORDER BY id LIMIT ?').bind(upto, ARCH_BATCH).all()).results || [];
+  const full = rows.length === ARCH_BATCH;
+  const cut = rows.findIndex((r) => r.created_at >= cutoff);
+  if (cut >= 0) rows = rows.slice(0, cut);
+  if (!rows.length) return { moved: 0, upto };
+  const first = rows[0].id, last = rows[rows.length - 1].id, obj = {};
+  let n = 0; for (const r of rows) if (r.result) { obj[r.id] = r.result; n++; }
+  if (n) {
+    const key = `boards/${String(first).padStart(12, '0')}-${String(last).padStart(12, '0')}.json.gz`;
+    await bucket.put(key, await gzip(JSON.stringify(obj)), { httpMetadata: { contentType: 'application/gzip' } });
+    const chk = await bucket.head(key); // 確定封存檔真的寫進去了，才把主庫的盤面清掉
+    if (!chk || !chk.size) throw new Error('archive put failed ' + key);
+    await db.batch([
+      db.prepare('UPDATE bets SET result = NULL, arch_key = ? WHERE id >= ? AND id <= ? AND result IS NOT NULL').bind(key, first, last),
+      kvSet(db, 'arch_upto', last),
+    ]);
+  } else await kvSet(db, 'arch_upto', last).run();
+  return { moved: n, upto: last, more: full && cut < 0 };
+}
+let ARCH_CHECK = 0;
+function maybeArchive(ctx) {
+  const env = ctx.env;
+  if (!env || !env.ARCHIVE || !env.DB || !ctx.waitUntil) return;
+  const ms = Date.now();
+  if (ms - ARCH_CHECK < 60000) return; // 同一台機器一分鐘最多問一次
+  ARCH_CHECK = ms;
+  ctx.waitUntil((async () => {
+    try {
+      const t = now();
+      // 搶「輪到我做」：同一時間只會有一個請求搶到
+      const r = await env.DB.prepare("INSERT INTO kv (k, v) VALUES ('arch_next', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(kv.v AS INTEGER) <= ?").bind(String(t + 600), t).run();
+      if (!(r.meta && r.meta.changes)) return;
+      const out = await archiveBatch(env);
+      if (out.more) await kvSet(env.DB, 'arch_next', t + 60).run(); // 還有積壓：一分鐘後再做一批
+    } catch (e) { console.error('archive', e); }
+  })());
+}
+// 拿一筆注單的盤面：主庫有就用主庫的，已封存就去封存檔拿
+async function betResult(env, row) {
+  if (!row) return null;
+  if (row.result) return row.result;
+  if (!row.arch_key || !env.ARCHIVE) return null;
+  try {
+    const o = await env.ARCHIVE.get(row.arch_key);
+    if (!o) return null;
+    const m = JSON.parse(await gunzip(await o.arrayBuffer()));
+    return m[row.id] || null;
+  } catch (e) { console.error('archive read', e); return null; }
+}
+// 大股東手動跑封存（平常不用按，系統會自己做；測試和補做用）
+route('POST', '/archive/run', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以執行', 403, 'forbidden');
+  if (!ctx.env.ARCHIVE) throw new HttpError('封存空間還沒設定', 500, 'no_bucket');
+  let moved = 0, out = {};
+  for (let i = 0; i < 10; i++) { out = await archiveBatch(ctx.env); moved += out.moved || 0; if (!out.more) break; }
+  return json({ ok: true, moved, upto: out.upto || 0, more: !!out.more });
+});
+
 route('GET', '/bet/(\\d+)', async (ctx) => {
   const me = await requireLogin(ctx);
   const c = lineCond(me);
   const b = await ctx.db.prepare(`SELECT b.id, b.bet_no, b.round_id, b.game_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at,
-      b.bal_before, b.bal_after, b.ip, b.ua, b.result, b.account_id, p.username, p.level
+      b.bal_before, b.bal_after, b.ip, b.ua, b.result, b.arch_key, b.account_id, p.username, p.level
     FROM bets b JOIN accounts p ON p.id = b.account_id WHERE b.id = ? AND (b.account_id = ? OR ${c.sql})`).bind(Number(ctx.params[0]), me.id, ...c.args).first();
   if (!b) throw new HttpError('找不到這筆注單', 404);
   const mine = b.account_id === me.id;
   let det = {}; try { det = JSON.parse(viewDetail(me, b.detail) || '{}'); } catch {}
-  let result = null; try { result = b.result ? JSON.parse(b.result) : null; } catch {}
+  let result = null; try { const raw = await betResult(ctx.env, b); result = raw ? JSON.parse(raw) : null; } catch {}
   if (result) delete result.seed; // 亂數種子只留在資料庫，查帳重算用
   let replay = null;
   if (b.game_id === 'neon-city' && result && result.events) {
@@ -732,7 +810,7 @@ route('GET', '/bet/(\\d+)', async (ctx) => {
   }
   // 玩家看自己的注單不顯示 IP／裝置；上線查帳才看得到
   return json({ ok: true, bet: { id: b.id, bet_no: b.bet_no, round_id: b.round_id, game_id: b.game_id, game_name: b.game_name, stake: b.stake, payout: b.payout, created_at: b.created_at,
-    bal_before: b.bal_before, bal_after: b.bal_after, username: b.username, level_name: LEVELS[b.level], detail: det, result, replay,
+    bal_before: b.bal_before, bal_after: b.bal_after, username: b.username, level_name: LEVELS[b.level], detail: det, result, replay, ...(me.level === LV.BOSS && b.arch_key ? { archived: true } : {}),
     ...(mine && me.level > LV.SHAREHOLDER ? {} : { ip: b.ip, ua: b.ua }) } });
 });
 
@@ -942,8 +1020,8 @@ async function rgsHandle(ctx, url, p, method) {
     // 重播：遊戲用重播模式開啟時來拿那一局的事件。event＝那一局的隨機局號（猜不到），不需要登入，也不會動額度
     const rp = p.match(/^\/bet\/replay\/[^/]+\/[^/]+\/[^/]+\/([\w-]+)$/);
     if (method === 'GET' && rp) {
-      const row = await db.prepare("SELECT result, detail FROM bets WHERE round_id = ? AND game_id = 'neon-city'").bind(rp[1]).first();
-      let res = null; try { res = row && row.result ? JSON.parse(row.result) : null; } catch {}
+      const row = await db.prepare("SELECT id, result, arch_key, detail FROM bets WHERE round_id = ? AND game_id = 'neon-city'").bind(rp[1]).first();
+      let res = null; try { const raw = await betResult(ctx.env, row); res = raw ? JSON.parse(raw) : null; } catch {}
       if (!res || !res.events) return rgsErr(req, 'ERR_VAL', 'replay not found', 404);
       return rgsJson(req, { state: res.events });
     }

@@ -6,3 +6,8 @@ compatibility_date = "2026-11-01"
 binding = "DB"
 database_name = "hocity-credit"
 database_id = "6a6fc66d-bfb0-4e76-9534-56dec8ebd8aa"
+
+# 舊盤面封存（超過 30 天的注單盤面搬到這裡，用注單號仍查得到）
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "hocity-credit-archive"
