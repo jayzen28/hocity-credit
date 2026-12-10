@@ -24,6 +24,7 @@ export function modeName(x) {
   const d = x.detail || {};
   if (d.reels) return '測試老虎機';
   if (d.tickets) return `彩票 ${d.tickets} 張`;
+  if (d.lt) return (LT_UNIT[d.lt] || ((n) => `${n} 期`))(d.n || 1);
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -33,6 +34,7 @@ export function summary(x) {
   const d = x.detail || {};
   if (d.reels) return d.reels.join(' ');
   if (d.tickets) return `彩票 ${d.tickets} 張，` + (d.wins ? `中 ${d.wins} 張` : '都沒中');
+  if (d.lt) return modeName(x) + (x.payout > 0 ? '，中獎' : '，未中獎');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
 
@@ -248,6 +250,68 @@ function scSteps(r) {
   return out.join('');
 }
 
+// ---- 開獎型彩票（賓果、超多彩、越南建設彩）：投注單＋每期開獎號碼＋每一注的結果 ----
+const LT_UNIT = { bingo: (n) => `賓果 ${n} 期`, superlotto: (n) => `超多彩 ${n} 期`, vnlottery: (n) => `彩券 ${n} 張` };
+const p2 = (n) => String(n).padStart(2, '0');
+const hitTag = (w) => (w > 0 ? `<b class="win">中 ${fmt(w)}</b>` : '<span class="muted">沒中</span>');
+function bingoSteps(r) {
+  const tk = r.slip || {}, out = [], nums = (tk.nums || []).map(p2).join(' ');
+  const what = [];
+  if (tk.mode === 'basic' && tk.stars) what.push(`${tk.stars} 星（${nums}）×${tk.multA}`);
+  if (tk.mode === 'super') what.push(`超級獎號（${nums}）×${tk.multA}`);
+  for (const [k, n, m] of [['big', '猜大', tk.multB], ['small', '猜小', tk.multB], ['odd', '猜單', tk.multC], ['even', '猜雙', tk.multC]]) if (tk[k]) what.push(`${n} ×${m}`);
+  out.push(`<div class="bstep hd">投注單</div><div class="bstep">${esc(what.join('、'))}${tk.periods > 1 ? `，連買 ${tk.periods} 期` : ''}</div>`);
+  let sum = 0;
+  (r.periods || []).forEach((P, i) => {
+    const d = P.d || [], nBig = d.filter((n) => n > 40).length, nOdd = d.filter((n) => n % 2).length; sum += P.total;
+    out.push(`<div class="bstep hd">第 ${i + 1} 期　${hitTag(P.total)}</div>`);
+    out.push(`<div class="bstep">開出：${d.slice(0, 19).map((n) => (tk.nums || []).includes(n) ? `<b class="win">${p2(n)}</b>` : p2(n)).join(' ')}　超級獎號 <b>${p2(d[19])}</b></div>`);
+    out.push(`<div class="bstep muted">大 ${nBig} 個、小 ${20 - nBig} 個；單 ${nOdd} 個、雙 ${20 - nOdd} 個（13 個以上才算中）</div>`);
+    for (const l of P.lines || []) {
+      const t = l.k === 'basic' ? `${tk.stars} 星：對中 ${l.h} 個` : l.k === 'super' ? `超級獎號 ${p2(l.n)}` : { big: '猜大', small: '猜小', odd: '猜單', even: '猜雙' }[l.k];
+      out.push(`<div class="bstep">${esc(t)}　${l.amt > 0 ? `<b class="win">+${fmt(l.amt)}</b>` : '<span class="muted">沒中</span>'}</div>`);
+    }
+  });
+  out.push(`<div class="bstep fin">共 ${(r.periods || []).length} 期，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  return out.join('');
+}
+const SL_TYPE = { O: '普通注', S7: '系統 7', S8: '系統 8', S9: '系統 9', S10: '系統 10', S11: '系統 11', S12: '系統 12', R: '系統滾動' };
+const SL_TIER = { G1: 'GRAND', G2: '二獎', G3: '三獎', G4: '四獎', G5: '五獎', G6: '六獎', G7: '七獎' };
+function superlottoSteps(r) {
+  const tk = r.slip || {}, out = [], L = 'ABCDEF';
+  out.push(`<div class="bstep hd">投注單：${esc(SL_TYPE[tk.type] || tk.type)}，${(tk.boards || []).length} 格${tk.draws > 1 ? `，連買 ${tk.draws} 期` : ''}</div>`);
+  (tk.boards || []).forEach((b, i) => out.push(`<div class="bstep">${L[i]} 格：${b.nums.slice().sort((x, y) => x - y).map(p2).join(' ')}</div>`));
+  let sum = 0;
+  (r.draws || []).forEach((D, i) => {
+    const win = new Set(D.draw.win); sum += D.total;
+    out.push(`<div class="bstep hd">第 ${i + 1} 期　${hitTag(D.total)}</div>`);
+    out.push(`<div class="bstep">開出：<b>${D.draw.win.map(p2).join(' ')}</b>　附加號碼 <b>${p2(D.draw.add)}</b></div>`);
+    (D.res || []).forEach((x, j) => {
+      const b = (tk.boards || [])[j] || { nums: [] }, hit = b.nums.filter((n) => win.has(n)).sort((p, q) => p - q).map(p2).join(' ');
+      const ts = Object.keys(x.tiers || {}).sort().map((k) => `${SL_TIER[k] || k}${x.tiers[k] > 1 ? ` ×${x.tiers[k]}` : ''}`).join('、');
+      out.push(`<div class="bstep">${L[j]} 格：對中 ${x.m} 個${hit ? `（${hit}）` : ''}${x.a ? '＋附加號碼' : ''}　${x.pay > 0 ? `${esc(ts)} <b class="win">+${fmt(x.pay)}</b>` : '<span class="muted">沒中</span>'}</div>`);
+    });
+  });
+  out.push(`<div class="bstep fin">共 ${(r.draws || []).length} 期，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  return out.join('');
+}
+const VN_TIER = { db: '特別獎', phu: '特別獎副獎', g1: '一獎', g2: '二獎', g3: '三獎', kk: '鼓勵獎', g4: '四獎', g5: '五獎', g6: '六獎', g7: '七獎', g8: '八獎', lt: '幸運尾數' };
+const VN_HOW = { db: '6 碼全中', phu: '後 5 碼與特別獎相同', g1: '後 5 碼', g2: '後 5 碼', g3: '後 5 碼', kk: '首碼對、其餘只錯 1 碼', g4: '後 5 碼', g5: '後 4 碼', g6: '後 4 碼', g7: '後 3 碼', g8: '後 2 碼', lt: '最後 1 碼＝特別獎最後 1 碼' };
+function vnSteps(r) {
+  const tk = r.slip || {}, out = [], B = r.B || {};
+  out.push('<div class="bstep hd">買的號碼</div>');
+  let sum = 0, wins = 0;
+  (tk.items || []).forEach((it, i) => {
+    const k = (r.fin || [])[i], w = (r.pays || [])[i] || 0; sum += w; if (w > 0) wins++;
+    out.push(`<div class="bstep"><b>${esc(it.num)}</b> × ${it.q} 張　${k ? `${VN_TIER[k] || esc(k)}（${VN_HOW[k] || ''}）<b class="win">+${fmt(w)}</b>` : '<span class="muted">沒中</span>'}</div>`);
+  });
+  out.push('<div class="bstep hd">開獎表</div>');
+  for (const k of ['g8', 'g7', 'g6', 'g5', 'g4', 'g3', 'g2', 'g1', 'db']) if (B[k]) out.push(`<div class="bstep">${VN_TIER[k]}：${B[k].map(esc).join('　')}</div>`);
+  out.push(`<div class="bstep fin">共 ${(tk.items || []).length} 組號碼，中 ${wins} 組，派彩 <b>${fmt(sum)}</b> 點</div>`);
+  return out.join('');
+}
+const LT_STEPS = { bingo: bingoSteps, superlotto: superlottoSteps, vnlottery: vnSteps };
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -255,6 +319,7 @@ export function detailHtml(b) {
   let steps = '';
   try {
     if (r.tickets) steps = scSteps(r);
+    else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
     else if (r.events) steps = neonSteps(r.events, d.bet || b.stake);
     else if (r.round && DS_STEPS[b.game_id]) steps = DS_STEPS[b.game_id](r.round, d.bet || b.stake);
     else if (r.round && r.round.steps) steps = g1Steps(r.round, d.bet || b.stake);

@@ -1,5 +1,5 @@
 // 遊戲分頁：/play?g=<遊戲 id>。向伺服器要一次進遊戲的憑證，把遊戲放進下面的框；「注單」面板蓋在遊戲上面，遊戲不關。
-import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=5';
+import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=6';
 document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);

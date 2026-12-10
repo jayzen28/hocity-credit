@@ -411,7 +411,37 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const more = await rgs('/sc/buy', { sessionID: Lb.token, n: 30 });
   ok(bk.j.ok && bk.j.tickets.length === 100 && bk.j.cost === 10000 && bk.j.tickets[99].serial === 'B765432-099' && more.j.error === 'ERR_GLE' && /沒刮/.test(more.j.message), '剪刀石頭布：整本 100 張買得到；手上太多沒刮的票時不能再買', { bk: bk.j.error || bk.j.cost, more: more.j });
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 17, '大廳有 17 款可以玩');
+// 開獎型彩票 3 款（賓果、超多彩、越南建設彩）：送出投注單，伺服器開獎；水庫的做法看環境變數 POOL_SCOPE
+{
+  await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測開獎型彩票' });
+  const bal = async () => (await ge('/account/' + agId)).account.balance;
+  const pools = async () => (await bossOk('/game-pool')).items.filter((x) => x.code === code);
+  const poolScope = (await bossOk('/game-pool')).scope; // 水庫做法：none＝不做（預設）、sh＝每個股東一個（本機可用 --binding POOL_SCOPE=sh 測）
+  const CASES = [
+    ['bingo-80', '賓果', { mode: 'basic', stars: 3, nums: [5, 12, 33], multA: 2, big: true, periods: 2 }, 150, (R) => R.periods.length === 2 && R.periods.every((x) => x.d.length === 20 && new Set(x.d).size === 20), { mode: 'basic', stars: 3, nums: [5, 12], multA: 2 }, 0.75],
+    ['super-lotto', '超多彩', { type: 'O', draws: 2, boards: [{ nums: [1, 2, 3, 4, 5, 6] }, { nums: [7, 8, 9, 10, 11, 12] }] }, 400, (R) => R.draws.length === 2 && R.draws.every((d) => d.draw.win.length === 6 && d.res.length === 2 && d.res.every((x) => x.m < 6)), { type: 'S10', boards: [{ nums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }] }, 0.70],
+    ['vietnam-lottery', '越南建設彩', { items: [{ num: '123456', q: 1 }, { num: '654321', q: 10 }] }, 220, (R) => R.fin.length === 2 && R.pays.length === 2 && Object.values(R.B).flat().length === 18, { items: [{ num: '123456', q: 51 }] }, 0.75],
+  ];
+  for (const [gid, name, slip, cost, shape, badSlip, feed] of CASES) {
+    const L = await ag('/game/launch', { game_id: gid });
+    const au = await rgs('/lt/auth', { sessionID: L.token });
+    const b0 = await bal();
+    const z = await rgs('/lt/play', { sessionID: L.token, slip, rid: 'r' + gid + Date.now() });
+    const b1 = await bal();
+    ok(L.ok && /op_url=.*rgs%2Flt/.test(L.url) && au.j.ok && au.j.max_buy === 10000 && z.j.ok && z.j.cost === cost && shape(z.j.result) && z.j.win <= 850000 && Math.abs(b1 - (b0 - cost + z.j.win)) < 0.001 && z.j.balance === b1, name + `：可以進遊戲，送出投注單（${cost} 點）伺服器開獎，額度＝扣注金＋派彩`, { L, au: au.j, z: z.j, b0, b1 });
+    const pl = (await pools()).find((x) => x.game_id === gid), tot = pl ? Object.entries(pl.pool).filter(([k]) => !['v', 'armed', 'grand'].includes(k)).reduce((a, [, v]) => a + v, 0) : NaN;
+    if (poolScope === 'none') ok(!pl, name + '：沒開水庫時照機率開，不會有水庫紀錄', pl);
+    else ok(pl && tot >= 0 && Math.abs(tot - (cost * feed - z.j.win)) < cost * 0.02 + 1, name + '：這個股東的水庫＝流進去的注金 − 派彩', { pl, win: z.j.win });
+    const bad = await rgs('/lt/play', { sessionID: L.token, slip: badSlip }), empty = await rgs('/lt/play', { sessionID: L.token, slip: {} });
+    const d2 = await rgs('/lt/play', { sessionID: L.token, slip, rid: 'same-' + gid }), d3 = await rgs('/lt/play', { sessionID: L.token, slip, rid: 'same-' + gid });
+    ok(['ERR_VAL', 'ERR_GLE'].includes(bad.j.error) && empty.j.error === 'ERR_VAL' && d2.j.ok && d3.j.ok && d2.j.id === d3.j.id && Math.abs((await bal()) - d2.j.balance) < 0.001, name + '：不合格的投注單拒絕；同一筆重送不會買第二次', { bad: bad.j, empty: empty.j, d2: d2.j.error, d3: d3.j.error });
+    const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0);
+    const bd = (await ag('/bet/' + last[last.length - 1].id)).bet;
+    ok(last.length === 2 && bd.bet_no && bd.stake === cost && bd.detail.lt && bd.result.slip && bd.game_name === name, name + '：一次購買一張注單，裡面有投注單與開獎結果', { n: last.length, bd });
+  }
+  ok((await ge('/game-pool')).code === 'forbidden', '水庫水位只有大股東看得到');
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 20, '大廳有 20 款可以玩');
 
 
 // 遊戲開關（維護）
@@ -419,7 +449,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 17, '大廳有 17
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 19 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋17 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 22 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋20 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });

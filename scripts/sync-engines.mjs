@@ -112,3 +112,37 @@ for (const dir of ['g5', 'g6', 'g7', 'g8', 'jackenpoy', 'instant4d', 'crossword'
   console.log('sc_' + dir, out.length);
 }
 
+
+// 賓果：抽「每注金額、倍數、獎金表」與「結算、算注金」兩段（開獎與水庫在 lib/lt-engines.js）
+{
+  const html = fs.readFileSync(`${root}/bingo/index.html`, 'utf8');
+  const a = html.indexOf('const UNIT = 25'), a2 = html.indexOf('const SUPER_X', a), s = html.indexOf('function settle(tk, draw)'), e = html.indexOf('/* 水庫', s);
+  if (a < 0 || a2 < 0 || s < 0 || e < 0) throw new Error('bingo: 找不到引擎');
+  const out = `// 由 dopeslot/bingo/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\n${html.slice(a, html.indexOf('\n', a2) + 1)}${html.slice(s, e)}export { UNIT, CAP, MULTS, PERIODS, PAY, SUPER_X, BS_X, settle, costOf };\n`;
+  fs.writeFileSync('lib/engines/lt_bingo.js', out);
+  console.log('lt_bingo', out.length);
+}
+
+// 超多彩：整個 ENGINE（水庫由伺服器用 setPool／pool 接手）
+{
+  const html = fs.readFileSync(`${root}/superlotto/index.html`, 'utf8');
+  const a = html.indexOf('const ENGINE = (() => {'), b = html.indexOf('\n})();', a);
+  if (a < 0 || b < 0 || !/setPool: p => \{ POOL = p; \}/.test(html.slice(a, b))) throw new Error('superlotto: 找不到 ENGINE');
+  const out = `// 由 dopeslot/superlotto/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\n${html.slice(a, b + 6)}\nexport { ENGINE };\n`;
+  fs.writeFileSync('lib/engines/lt_superlotto.js', out);
+  console.log('lt_superlotto', out.length);
+}
+
+// 越南建設彩：抽「數學」那一段（票價、獎項表、水庫、配開獎表），亂數與水庫改成可以從外面給
+{
+  const html = fs.readFileSync(`${root}/vnlottery/index.html`, 'utf8');
+  const a = html.indexOf('const PRICE = 20, BASE = 2000000;'), b = html.indexOf('/* ---------- 號碼與期別 ---------- */', a);
+  if (a < 0 || b < 0) throw new Error('vnlottery: 找不到數學段');
+  let body = html.slice(a, b);
+  const n0 = body.length;
+  body = body.replace('const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;', 'let rng = Math.random; const rnd = () => rng();');
+  if (body.length === n0 || !/function settleBuy\(items\)/.test(body) || !/\nlet POOL;/.test(body)) throw new Error('vnlottery: 數學寫法變了');
+  const out = `// 由 dopeslot/vnlottery/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\n${body}\nfunction setRng(r) { rng = r; }\nfunction setPool(p) { POOL = p; }\nfunction getPool() { return POOL; }\nexport { PRICE, TIERS, T, LINES, settleBuy, evaluate, setRng, setPool, getPool };\n`;
+  fs.writeFileSync('lib/engines/lt_vnlottery.js', out);
+  console.log('lt_vnlottery', out.length);
+}
