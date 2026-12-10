@@ -400,15 +400,19 @@ function lobbyHtml(d) {
       const gs = d.games.filter((g) => g.cat === i);
       if (!gs.length) return '';
       return `<h2>${esc(c)}</h2><div class="games">${gs.map((g) => `
-        <button class="game" data-game="${esc(g.id)}" style="background-color:${esc(g.color)}">
+        <button class="game ${g.live ? '' : 'soon'}" data-game="${esc(g.id)}" style="background-color:${esc(g.color)}">
           <img src="${esc(g.tile)}" alt="" loading="lazy" onerror="this.remove()">${g.art ? `<img class="gart" src="${esc(g.art)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
-          ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}
+          ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}${g.live ? '' : '<span class="gsoon">接線中</span>'}
           <span class="gname">${esc(g.name)}</span>
         </button>`).join('')}</div>`;
     }).join('')}`;
 }
 function bindLobby(root) {
-  root.querySelectorAll('[data-game]').forEach((b) => b.onclick = () => toast('DopeSlot 遊戲接上錢包後就能玩，先用上面的測試老虎機'));
+  root.querySelectorAll('[data-game]').forEach((b) => b.onclick = async () => {
+    if (S.preview) return toast('預覽模式不能進遊戲', true);
+    if (b.classList.contains('soon')) return toast('這款還在接錢包，先玩 NEON CITY 或測試老虎機');
+    try { const d = await api('/game/launch', { game_id: b.dataset.game }); location.href = d.url; } catch (e) { toast(e.message, true); }
+  });
   root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
 }
 

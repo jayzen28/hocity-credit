@@ -7,12 +7,15 @@ import {
   CURRENCIES, CODE_RE, COUNTRY_RE, clientCountry,
 } from '../../lib/util.js';
 import { GAMES, GAME_CATS as LOBBY_CATS } from '../../lib/games.js';
+import { NeonEngine } from '../../lib/neon.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api/, '') || '/';
   const method = request.method;
+  // 遊戲（dopeslot.net）呼叫的 RGS 接口：跨網域，用 token 驗身分，錯誤用 Stake 的錯誤碼
+  if (path.startsWith('/rgs/')) return rgsHandle(ctx, url, path.slice(4), method);
   try {
     if (!env.DB) throw new HttpError('資料庫未設定', 500, 'no_db');
     if (method !== 'GET') {
@@ -489,7 +492,7 @@ async function lobbyFor(db, acc) {
     eff_status: await effectiveStatus(db, acc),
     line: await lineInfo(db, acc),
     cats: LOBBY_CATS,
-    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null })),
+    games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: !!LIVE_GAMES[g.id] })),
   };
 }
 
@@ -697,3 +700,99 @@ route('GET', '/report', async (ctx) => {
   }
   return json({ ok: true, account: publicAccount(p), from, to, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
 });
+
+// ============ 開遊戲／RGS 接口 ============
+// 已接上錢包的遊戲。key＝大廳 game id；rgs=true 表示遊戲用 Stake RGS 格式連線（結果由伺服器算）
+const LIVE_GAMES = { 'neon-city': { name: 'NEON CITY', cat: 'slot', rgs: true } };
+const RGS_MONEY = 1e6;
+const RGS_BETS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+const GAME_TTL = 12 * 3600;
+
+route('POST', '/game/launch', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
+  if (!canBet(me.level)) throw new HttpError(LEVELS[me.level] + '帳號不能下注', 403);
+  const b = await readJson(ctx.request);
+  const g = GAMES.find((x) => x.id === b.game_id);
+  if (!g) throw new HttpError('找不到這款遊戲', 404);
+  if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
+  const token = randomHex(24), t = now();
+  await ctx.db.batch([
+    ctx.db.prepare('DELETE FROM game_sessions WHERE expires_at < ?').bind(t),
+    ctx.db.prepare('INSERT INTO game_sessions (token, account_id, game_id, created_at, expires_at) VALUES (?,?,?,?,?)').bind(token, me.id, g.id, t, t + GAME_TTL),
+  ]);
+  const u = new URL(g.url);
+  u.searchParams.set('sessionID', token);
+  u.searchParams.set('rgs_url', ctx.url.host + '/api/rgs');
+  u.searchParams.set('lang', 'zh');
+  u.searchParams.set('currency', '點');
+  return json({ ok: true, url: u.toString() });
+});
+
+const RGS_ALLOW = ['https://dopeslot.net', 'https://www.dopeslot.net'];
+function rgsCors(req) {
+  const o = req.headers.get('origin') || '';
+  const ok = RGS_ALLOW.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  return ok ? { 'access-control-allow-origin': o, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600', vary: 'origin' } : { vary: 'origin' };
+}
+const rgsJson = (req, body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...rgsCors(req) } });
+const rgsErr = (req, code, message, status = 400) => rgsJson(req, { error: code, message }, status);
+
+async function rgsHandle(ctx, url, p, method) {
+  const req = ctx.request;
+  if (method === 'OPTIONS') return new Response(null, { status: 204, headers: rgsCors(req) });
+  const db = ctx.env.DB;
+  try {
+    if (method !== 'POST') return rgsErr(req, 'ERR_VAL', 'POST only', 405);
+    const b = await readJson(req);
+    const gs = await db.prepare('SELECT * FROM game_sessions WHERE token = ?').bind(String(b.sessionID || '')).first();
+    if (!gs || gs.expires_at < now()) return rgsErr(req, 'ERR_IS', 'session expired', 400);
+    const acc = await getAccount(db, gs.account_id);
+    if (!acc) return rgsErr(req, 'ERR_IS', 'session expired', 400);
+    const eff = await effectiveStatus(db, acc);
+    if (eff === 'frozen' || eff === 'disabled') return rgsErr(req, 'ERR_IS', 'account locked', 400);
+    const lg = LIVE_GAMES[gs.game_id];
+    if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
+    const c = { ...ctx, db, url };
+    const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
+    if (p === '/wallet/authenticate') {
+      return rgsJson(req, { balance: bal(acc.balance), config: { betLevels: RGS_BETS.map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } });
+    }
+    if (p === '/wallet/play') {
+      if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', 'betting paused', 400);
+      const B = Number(b.amount) / RGS_MONEY;
+      if (!RGS_BETS.includes(B)) return rgsErr(req, 'ERR_VAL', 'bad amount', 400);
+      const mode = String(b.mode || 'base'), x = mode === 'buy6' ? 500 : mode === 'buy5' ? 100 : mode === 'base' ? 1 : 0;
+      if (!x) return rgsErr(req, 'ERR_VAL', 'bad mode', 400);
+      const stake = B * x;
+      if (stake > acc.balance) return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
+      // 伺服器算結果：每局用加密亂數重新設種子
+      const E = NeonEngine, u = new Uint32Array(1); crypto.getRandomValues(u); E.seed(u[0]);
+      const ev = []; const r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev);
+      const payout = Math.floor(B * r.w / 100);
+      const roundId = 'neon-' + randomHex(12);
+      let after;
+      try {
+        after = await settleRound(c, acc, { provider: 'dopeslot', game_id: gs.game_id, game_name: lg.name, cat: lg.cat, stake, payout, round_id: roundId, detail: { mode, bet: B, mult: r.w / 100 } });
+      } catch (e) {
+        if (e instanceof HttpError && e.code === 'insufficient') return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
+        if (e instanceof HttpError) return rgsErr(req, 'ERR_GLE', e.message, 400);
+        if (String(e && e.message).includes('CHECK constraint failed')) return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
+        throw e;
+      }
+      await db.prepare('UPDATE game_sessions SET round_id = ?, pending_win = ? WHERE token = ?').bind(roundId, payout, gs.token).run();
+      // 派彩已入帳，但先回「扣完押注」的餘額，等遊戲演完呼叫 end-round 再顯示含派彩的餘額
+      return rgsJson(req, { balance: bal(after - payout), round: { active: true, amount: Number(b.amount), mode, payoutMultiplier: r.w, state: ev, betID: roundId } });
+    }
+    if (p === '/wallet/end-round') {
+      await db.prepare('UPDATE game_sessions SET round_id = NULL, pending_win = 0 WHERE token = ?').bind(gs.token).run();
+      return rgsJson(req, { balance: bal(acc.balance) });
+    }
+    if (p === '/wallet/balance') return rgsJson(req, { balance: bal(acc.balance - (gs.pending_win || 0)) });
+    if (p === '/bet/event') return rgsJson(req, { event: b.event || '' });
+    return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
+  } catch (e) {
+    console.error(e);
+    return rgsErr(req, 'ERR_GEN', 'server error', 500);
+  }
+}

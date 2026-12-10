@@ -138,6 +138,32 @@ ok(rx.ok && rx.crumbs.length === 3 && rx.items[0].id === agId, '報表往下鑽'
 r = await mb('/report?parent=' + shId);
 ok(!r.ok, '看不到上線的報表', r);
 
+// NEON CITY（RGS 接口，伺服器算結果）
+r = await ag('/game/launch', { game_id: 'fortune-gods-vault' });
+ok(!r.ok && r.code === 'not_live', '還沒接的遊戲不能開', r);
+r = await ge('/game/launch', { game_id: 'neon-city' });
+ok(!r.ok, '總代不能開遊戲', r);
+r = await ag('/game/launch', { game_id: 'neon-city' });
+ok(r.ok && /sessionID=/.test(r.url) && /rgs_url=/.test(r.url), '代理開 NEON CITY 拿到遊戲網址', r);
+const sid = new URL(r.url).searchParams.get('sessionID');
+const rgs = async (p, body, origin = 'https://dopeslot.net') => { const x = await fetch(BASE + '/api/rgs' + p, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) }); return { status: x.status, cors: x.headers.get('access-control-allow-origin'), j: await x.json() }; };
+let g = await rgs('/wallet/authenticate', { sessionID: sid });
+ok(g.status === 200 && g.cors === 'https://dopeslot.net' && g.j.balance.amount === (await ag('/me')).account.balance * 1e6, 'RGS authenticate：餘額＋CORS', g);
+const nb0 = (await ag('/me')).account.balance;
+g = await rgs('/wallet/play', { sessionID: sid, amount: 10e6, mode: 'base' });
+ok(g.status === 200 && g.j.round && Array.isArray(g.j.round.state) && g.j.balance.amount === (nb0 - 10) * 1e6, 'RGS play：扣押注、回事件', { s: g.status, b: g.j.balance });
+const neonPay = Math.floor(10 * g.j.round.payoutMultiplier / 100);
+g = await rgs('/wallet/end-round', { sessionID: sid });
+ok(g.j.balance.amount === (nb0 - 10 + neonPay) * 1e6, 'RGS end-round：含派彩', g.j);
+g = await rgs('/wallet/play', { sessionID: sid, amount: 5000e6, mode: 'buy6' });
+ok(g.status === 400 && g.j.error === 'ERR_IPB', '額度不夠回 ERR_IPB', g.j);
+g = await rgs('/wallet/play', { sessionID: sid, amount: 7e6, mode: 'base' });
+ok(g.j.error === 'ERR_VAL', '不在級距的押注擋下', g.j);
+g = await rgs('/wallet/authenticate', { sessionID: 'nope' });
+ok(g.j.error === 'ERR_IS', '假 token 回 ERR_IS', g.j);
+const nbl = await ag('/bets');
+ok(nbl.items.some((x) => x.game_name === 'NEON CITY'), 'NEON CITY 進注單');
+
 // 凍結整條線
 r = await bossOk('/account/' + shId + '/status', { status: 'frozen' });
 ok(r.ok, '凍結股東');
