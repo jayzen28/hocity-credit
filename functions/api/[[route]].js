@@ -80,8 +80,8 @@ async function lineInfo(db, acc) {
 }
 
 // 股東開了 IP 綁定時，整條線只能從指定國家連線（大股東不受限）
-async function checkCountry(db, acc, request) {
-  const info = await lineInfo(db, acc);
+async function checkCountry(db, acc, request, line) {
+  const info = line !== undefined ? line : await lineInfo(db, acc);
   if (!info || !info.ip_lock) return;
   const c = clientCountry(request);
   if (!c) return; // 本機開發沒有國家資訊
@@ -590,7 +590,9 @@ async function settleRound(ctx, acc, { provider, game_id, game_name, cat, stake,
   if (!canBet(acc.level)) throw new HttpError(LEVELS[acc.level] + '帳號不能下注', 403);
   const eff = await effectiveStatus(ctx.db, acc);
   if (eff !== 'active') throw new HttpError(eff === 'nobet' ? '帳號停押中，暫時不能下注' : '帳號狀態不允許下注', 403, 'nobet');
-  if (!Number.isInteger(stake) || stake <= 0) throw new HttpError('下注金額不正確');
+  // 下注可以到 0.01 點（其他幣別換算後的級距會有小數）
+  if (!Number.isFinite(stake) || stake <= 0 || Math.abs(Math.round(stake * 100) - stake * 100) > 1e-6) throw new HttpError('下注金額不正確');
+  stake = Math.round(stake * 100) / 100;
   // 派彩可以有小數（到 0.01 點），例如老虎機線注贏分
   if (!Number.isFinite(payout) || payout < 0 || Math.abs(Math.round(payout * 100) - payout * 100) > 1e-6) throw new HttpError('派彩金額不正確');
   payout = Math.round(payout * 100) / 100;
@@ -807,8 +809,51 @@ function scaleWins(o, k) {
   }
 }
 const maxPayout = (env) => Number(env && env.MAX_PAYOUT) > 0 ? Number(env.MAX_PAYOUT) : LIMITS.maxPayout;
-const allowedBets = (list) => list.filter((v) => v <= LIMITS.maxBet);
-const BUY_OVER = `購買免費遊戲一次最高 ${LIMITS.maxBuy.toLocaleString('en-US')} 點，請降低押注`;
+const fmtPts = (n) => (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const buyOver = (lim) => `購買免費遊戲一次最高 ${fmtPts(lim.maxBuy)} 點，請降低押注`;
+// ---- 其他幣別的限紅（Jay 2026-12-10：台幣先設好，其他市場用匯率換算到接近的數字）----
+// LIMITS 與 SLOT_BETS 是台幣基準。股東線的 1 點＝unit_value 單位的該幣別，照匯率表換成「1 點值多少台幣」，再把級距與上限換成接近的整齊數字
+const FX_DEFAULT = { TWD: 1, CNY: 4.95, HKD: 4.2, MOP: 4.1, USD: 33, USDT: 33, VND: 0.00128, THB: 0.97, MYR: 8, PHP: 0.52, IDR: 0.0018, KRW: 0.0247, JPY: 0.207, SGD: 25.6 }; // 1 單位＝多少台幣（2026-11 的大約值）；大股東可在後台改
+let FX_CACHE = null, FX_AT = 0;
+async function fxRates(db) {
+  if (FX_CACHE && Date.now() - FX_AT < 60000) return FX_CACHE;
+  const fx = { ...FX_DEFAULT };
+  for (const r of (await db.prepare('SELECT currency, twd FROM fx_rates').all()).results) if (r.twd > 0) fx[r.currency] = r.twd;
+  FX_CACHE = fx; FX_AT = Date.now(); return fx;
+}
+const NICE = [1, 1.2, 1.5, 2, 2.5, 3, 5, 8];
+const niceNear = (x) => { const b = 10 ** Math.floor(Math.log10(x)); let best = b, bd = Infinity; for (const m of [...NICE, 10]) { const d = Math.abs(Math.log(m * b / x)); if (d < bd - 1e-12) { bd = d; best = m * b; } } return +best.toPrecision(3); };
+const pointValue = (line, fx) => (line && line.currency ? (Number(line.unit_value) > 0 ? Number(line.unit_value) : 1) * (fx[line.currency] || 1) : 1); // 1 點值多少台幣
+function limitsFor(v, env) {
+  const cap = maxPayout(env), base = SLOT_BETS.filter((x) => x <= LIMITS.maxBet);
+  if (!(v > 0) || Math.abs(v - 1) < 1e-9) return { v: 1, bets: base, maxBet: LIMITS.maxBet, maxBuy: LIMITS.maxBuy, maxPayout: cap };
+  let bets = [...new Set(base.map((x) => niceNear(x / v)).filter((x) => x >= 0.1))].sort((a, b) => a - b); // 低於 0.1 點的級距不要（額度只到小數 2 位）
+  if (!bets.length) bets = [Math.max(0.1, niceNear(LIMITS.maxBet / v))];
+  return { v, bets, maxBet: bets[bets.length - 1], maxBuy: niceNear(LIMITS.maxBuy / v), maxPayout: niceNear(cap / v) };
+}
+
+// 匯率表（只有大股東能看、能改）。順便回每個幣別在「1 點＝1 單位」時換算出來的限紅，讓他看得到結果
+route('GET', '/fx', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定匯率', 403, 'forbidden');
+  const fx = await fxRates(ctx.db);
+  return json({ ok: true, base: { bets: SLOT_BETS, maxBet: LIMITS.maxBet, maxBuy: LIMITS.maxBuy, maxPayout: LIMITS.maxPayout },
+    items: CURRENCIES.map((c) => { const lim = limitsFor(fx[c.id] || 1, ctx.env); return { id: c.id, name: c.name, twd: fx[c.id] || 1, def: FX_DEFAULT[c.id] || 1, min_bet: lim.bets[0], max_bet: lim.maxBet, max_buy: lim.maxBuy, max_payout: lim.maxPayout, bets: lim.bets }; }) });
+});
+route('POST', '/fx', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定匯率', 403, 'forbidden');
+  const b = await readJson(ctx.request), rates = b.rates || {}, st = [], changed = {};
+  for (const c of CURRENCIES) {
+    if (rates[c.id] === undefined || c.id === 'TWD') continue; // 台幣是基準，固定 1
+    const v = Number(rates[c.id]);
+    if (!(v > 0) || v > 1e6) throw new HttpError(`${c.name} 的匯率要大於 0`);
+    st.push(ctx.db.prepare('INSERT INTO fx_rates (currency, twd, updated_at) VALUES (?,?,?) ON CONFLICT(currency) DO UPDATE SET twd = excluded.twd, updated_at = excluded.updated_at').bind(c.id, v, now())); changed[c.id] = v;
+  }
+  if (st.length) { await ctx.db.batch(st); FX_CACHE = null; await opLog(ctx, me, me.id, 'set_fx', changed); }
+  return json({ ok: true, changed: Object.keys(changed).length });
+});
+const pickBet = (lim, B) => lim.bets.find((x) => Math.abs(x - B) < 1e-9); // 找回級距裡的那個數字（避免小數誤差）
 
 route('POST', '/game/launch', async (ctx) => {
   const me = await requireLogin(ctx);
@@ -877,14 +922,16 @@ async function rgsHandle(ctx, url, p, method) {
     const lg = LIVE_GAMES[gs.game_id];
     if (!lg) return rgsErr(req, 'ERR_VAL', 'game not live', 400);
     // 股東有綁定國家 IP：不只登入，每次進遊戲、每一注都檢查
-    try { await checkCountry(db, acc, req); } catch (e) { if (e instanceof HttpError) return rgsErr(req, 'ERR_LOC', e.message, 403); throw e; }
+    const line = await lineInfo(db, acc);
+    try { await checkCountry(db, acc, req, line); } catch (e) { if (e instanceof HttpError) return rgsErr(req, 'ERR_LOC', e.message, 403); throw e; }
+    const lim = limitsFor(pointValue(line, await fxRates(db)), ctx.env); // 這條線的押注級距與上限（依股東的幣別、幣值換算）
     const isPlay = p === '/wallet/play' || p === '/ds/play';
     if (!isPlay && now() - (gs.last_at || gs.created_at) >= 60) await db.prepare('UPDATE game_sessions SET last_at = ? WHERE token = ?').bind(now(), gs.token).run(); // 有動作就延長（下注時在 playGate 一起寫）
     const c = { ...ctx, db, url };
     const bal = (v) => ({ amount: v * RGS_MONEY, currency: '點' });
-    if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg);
+    if (lg.ds) return dsHandle(c, req, p, b, gs, acc, eff, lg, lim);
     if (p === '/wallet/authenticate') {
-      const out = { balance: bal(Math.round((acc.balance - (gs.round_id ? gs.pending_win || 0 : 0)) * 100) / 100), config: { betLevels: allowedBets(RGS_BETS).map((v) => v * RGS_MONEY), defaultBetLevel: 10 * RGS_MONEY, jurisdiction: {} } };
+      const out = { balance: bal(Math.round((acc.balance - (gs.round_id ? gs.pending_win || 0 : 0)) * 100) / 100), config: { betLevels: lim.bets.map((v) => Math.round(v * RGS_MONEY)), defaultBetLevel: Math.round(lim.bets[Math.min(5, lim.bets.length - 1)] * RGS_MONEY), jurisdiction: {} } };
       if (gs.round_id) { // 上一局已結算但還沒播完（斷線、關視窗）：把那一局交給遊戲重播，播完遊戲會呼叫 end-round
         const row = await db.prepare('SELECT detail, result FROM bets WHERE round_id = ? AND account_id = ?').bind(gs.round_id, acc.id).first();
         let det = {}, res = null; try { det = JSON.parse(row.detail || '{}'); res = JSON.parse(row.result || 'null'); } catch {}
@@ -894,16 +941,16 @@ async function rgsHandle(ctx, url, p, method) {
     }
     if (p === '/wallet/play') {
       if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
-      const B = Number(b.amount) / RGS_MONEY;
-      if (!allowedBets(RGS_BETS).includes(B)) return rgsErr(req, 'ERR_VAL', 'bad amount', 400);
+      const B = pickBet(lim, Number(b.amount) / RGS_MONEY);
+      if (B === undefined) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
       const mode = String(b.mode || 'base'), x = mode === 'buy6' ? 500 : mode === 'buy5' ? 100 : mode === 'base' ? 1 : 0;
       if (!x) return rgsErr(req, 'ERR_VAL', 'bad mode', 400);
-      const stake = B * x;
-      if (x > 1 && stake > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400); // 超過購買上限
+      const stake = Math.round(B * x * 100) / 100;
+      if (x > 1 && stake > lim.maxBuy) return rgsErr(req, 'ERR_GLE', buyOver(lim), 400); // 超過購買上限
       if (stake > acc.balance) return rgsErr(req, 'ERR_IPB', 'Insufficient balance', 400);
       if (!(await playGate(c, gs, null))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
       // 伺服器算結果：每局用加密亂數重新設種子。結果超過單局派彩上限就作廢重開（最多 200 次，實際上一兩次就會過）
-      const E = NeonEngine, u = new Uint32Array(1), cap = maxPayout(ctx.env);
+      const E = NeonEngine, u = new Uint32Array(1), cap = lim.maxPayout;
       let ev, r, payout, redrawn = -1;
       do { crypto.getRandomValues(u); E.seed(u[0]); ev = []; r = mode === 'base' ? E.roundBase(ev) : E.roundBuy(mode === 'buy6' ? 6 : 5, ev); payout = Math.round(B * r.w) / 100; redrawn++; } while (payout > cap && redrawn < 200);
       if (payout > cap) { // 保險：真的連開 200 次都超過（上限設得比保底還低才會發生），就把贏分等比例縮到上限
@@ -956,7 +1003,7 @@ const DS_ENGINES = {
     const M = bought ? E.makeModel(null, null, bought.ps) : E.makeModel(null, null, ver);
     const FM = bought ? E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, bought.ps) : E.makeModel(E.WILD_W + E.FREE_WILD_BONUS, null, ver);
     const round = E.playRound(M, rng, bought ? 'free' : null, FM, bought ? bought.opts : null); // 購買＝保證進免費遊戲（跟遊戲頁一致）
-    return { round, cost: bought ? B * bought.x : B, win: floor2(round.total * B / 40), mult: bought ? bought.x : 1 };
+    return { round, cost: bought ? Math.round(B * bought.x * 100) / 100 : B, win: floor2(round.total * B / 40), mult: bought ? bought.x : 1 };
   },
   g2: (B, buyIdx) => {
     const E = G2.ENGINE, BUYS = G2.BUYS, rng = cryptoRng(), LOW_W = 12.2; // LOW_W 跟遊戲頁一致
@@ -964,18 +1011,18 @@ const DS_ENGINES = {
     if (buyIdx >= 0 && !bought) throw new HttpError('bad buy', 400, 'ERR_VAL');
     const M = E.makeModel(LOW_W, E.SCAT_W, bought ? bought.ps : E.VERSIONS[94]);
     const round = E.playRound(M, rng, bought ? 'free' : null, bought ? bought.opts : null);
-    return { round, cost: bought ? B * bought.x : B, win: Math.round(round.total * B * 100) / 100 };
+    return { round, cost: bought ? Math.round(B * bought.x * 100) / 100 : B, win: Math.round(round.total * B * 100) / 100 };
   },
 };
 function cryptoRng() { const buf = new Uint32Array(256); let i = 256; return () => { if (i >= 256) { crypto.getRandomValues(buf); i = 0; } return buf[i++] / 4294967296; }; }
 
-async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
-  const bets = allowedBets(lg.bets || DS_BETS);
-  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, max_buy: LIMITS.maxBuy, user: acc.username, currency: '點' });
+async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
+  const bets = lim.bets;
+  if (p === '/ds/auth') return rgsJson(req, { ok: true, balance: acc.balance, bets, max_buy: lim.maxBuy, user: acc.username, currency: '點' });
   if (p === '/ds/play') {
     if (eff === 'nobet') return rgsErr(req, 'ERR_GLE', '帳號停押中，暫時不能下注', 400);
-    const B = Number(b.bet), buy = b.buy == null ? -1 : Number(b.buy);
-    if (!bets.includes(B)) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
+    const B = pickBet(lim, Number(b.bet)), buy = b.buy == null ? -1 : Number(b.buy);
+    if (B === undefined) return rgsErr(req, 'ERR_VAL', '押注不在級距內', 400);
     // 重送保護：遊戲每一轉帶一個 rid。網路斷掉重送同一個 rid 時，回上次的結果，不會再下一注
     const rid = typeof b.rid === 'string' && /^[\w-]{8,64}$/.test(b.rid) ? b.rid : null;
     if (rid && gs.last_rid === rid) {
@@ -983,9 +1030,9 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg) {
       return rgsErr(req, 'ERR_BUSY', '這一轉還在處理中', 409);
     }
     // 結果超過單局派彩上限就作廢重開
-    let r, redrawn = -1; const cap = maxPayout(c.env);
+    let r, redrawn = -1; const cap = lim.maxPayout;
     try { do { r = DS_ENGINES[lg.ds](B, buy); redrawn++; } while (r.win > cap && redrawn < 200); } catch (e) { return rgsErr(req, 'ERR_VAL', '購買選項不正確', 400); }
-    if (buy >= 0 && r.cost > LIMITS.maxBuy) return rgsErr(req, 'ERR_GLE', BUY_OVER, 400);
+    if (buy >= 0 && r.cost > lim.maxBuy) return rgsErr(req, 'ERR_GLE', buyOver(lim), 400);
     if (r.win > cap) { scaleWins(r.round, cap / r.win); r.win = cap; } // 保險：連開 200 次都超過才會走到這裡
     if (r.cost > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
     if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);

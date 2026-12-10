@@ -561,7 +561,7 @@ async function openBet(id) {
 }
 
 // ---------- 紀錄 ----------
-const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', preview_lobby: '預覽前台' };
+const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', preview_lobby: '預覽前台' };
 async function viewLog() {
   const v = document.getElementById('view');
   v.innerHTML = `<h2>我的額度紀錄</h2><div class="card" id="cl">載入中…</div><h2>操作日誌</h2><div class="card" id="ol">載入中…</div>`;
@@ -584,6 +584,30 @@ function viewAcc() {
     </div>`;
   document.getElementById('cp').onclick = () => renderChangePw(false);
   document.getElementById('lo').onclick = async () => { await api('/logout', {}); S.me = null; renderLogin(); };
+  if (a.level === 0) viewFx();
+}
+// 大股東：匯率表。限紅以台幣為基準，其他幣別的股東線照這張表換成接近的整齊數字
+async function viewFx() {
+  const box = document.createElement('div'); box.className = 'card'; box.id = 'fxCard'; document.getElementById('view').appendChild(box);
+  const load = async (note) => {
+    let d; try { d = await api('/fx'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    const n = (v) => (Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    box.innerHTML = `<h3 style="margin:0 0 4px">其他幣別的限紅</h3>
+      <div class="muted" style="font-size:13px;line-height:1.5">限紅以台幣為準：一注 ${n(d.base.bets[0])}～${n(d.base.maxBet)}、購買免費遊戲最高 ${n(d.base.maxBuy)}。其他幣別照下面的匯率換成接近的整齊數字。下表是「1 點＝1 單位該幣別」時的結果；股東的幣值不是 1 時，會再照幣值換算。</div>
+      <div class="tblwrap" style="margin-top:10px;overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th style="text-align:left">幣別</th><th style="text-align:left">1 單位＝台幣</th><th style="text-align:right">一注</th><th style="text-align:right">購買最高</th></tr></thead><tbody>
+      ${d.items.map((x) => `<tr><td>${esc(x.name)}<div class="muted" style="font-size:11px">${x.id}</div></td>
+        <td>${x.id === 'TWD' ? '1（基準）' : `<input name="fx_${x.id}" inputmode="decimal" value="${x.twd}" style="width:96px">`}</td>
+        <td style="text-align:right;white-space:nowrap">${n(x.min_bet)}～${n(x.max_bet)}</td><td style="text-align:right;white-space:nowrap">${n(x.max_buy)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:12px;align-items:center"><button class="btn" id="fxSave">儲存匯率</button><span class="muted" id="fxMsg" style="font-size:13px">${esc(note || '')}</span></div>`;
+    box.querySelector('#fxSave').onclick = async () => {
+      const rates = {}; for (const x of d.items) { const el = box.querySelector(`[name=fx_${x.id}]`); if (el && Number(el.value) !== x.twd) rates[x.id] = el.value; }
+      const msg = box.querySelector('#fxMsg');
+      if (!Object.keys(rates).length) { msg.textContent = '沒有改動'; return; }
+      try { await api('/fx', { rates }); await load('已儲存，一分鐘內生效'); } catch (e) { msg.textContent = e.message; }
+    };
+  };
+  await load();
 }
 
 let lastDesk = isDesk();

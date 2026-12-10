@@ -266,6 +266,40 @@ bdt = await ag('/bet/' + g1row.id);
 ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === null, '財神補庫明細帶每一步盤面', bdt.bet && bdt.bet.result && Object.keys(bdt.bet.result));
 
 // 單一登入：同帳號在別處登入，舊登入和舊的遊戲憑證都失效；登出也讓遊戲憑證失效
+// 其他幣別的限紅換算（匯率表）
+{
+  const c2 = 'u' + Math.random().toString(36).slice(2, 3).replace(/[^a-z0-9]/, 'x'), sf = Date.now().toString(36).slice(-4);
+  let fx = await bossOk('/fx');
+  const usd0 = fx.items.find((x) => x.id === 'USD'), twd = fx.items.find((x) => x.id === 'TWD');
+  ok(fx.ok && twd.max_bet === 1000 && twd.max_buy === 10000 && twd.bets.length === 17 && usd0.twd === 33 && usd0.max_bet === 30 && usd0.max_buy === 300 && usd0.min_bet === 0.1, '匯率表：台幣照原本，美元一注 0.1～30、購買最高 300', usd0);
+  ok((await ge('/fx')).code === 'forbidden', '只有大股東能看匯率表');
+  await bossOk('/account', { username: c2 + 'sh' + sf, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 100000, unit_value: 1, code: c2, currency: 'USD', ip_lock: false });
+  const s2 = await loginAs(c2 + 'sh' + sf, 'Pass1234', 'Pass12345');
+  await s2('/account', { username: c2 + 'ge' + sf, password: 'Pass1234', share_pct: 60, rates: rates(1.8), credit: 50000 });
+  const g2c = await loginAs(c2 + 'ge' + sf, 'Pass1234', 'Pass12345');
+  await g2c('/account', { username: c2 + 'ag' + sf, password: 'Pass1234', share_pct: 30, rates: rates(1.5), credit: 20000 });
+  const a2 = await loginAs(c2 + 'ag' + sf, 'Pass1234', 'Pass12345');
+  let L = await a2('/game/launch', { game_id: 'night-market-tycoon' });
+  let au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(au.j.bets.join() === '0.1,0.15,0.25,0.3,0.5,0.8,1,1.5,3,5,10,15,30' && au.j.max_buy === 300, '美元線（1 點＝1 美元）的押注級距換成接近的數字', au.j.bets);
+  let pl = await rgs('/ds/play', { sessionID: L.token, bet: 0.15 });
+  ok(pl.status === 200 && pl.j.cost === 0.15, '美元線押 0.15 點可以下注', pl.j.error || pl.j.cost);
+  pl = await rgs('/ds/play', { sessionID: L.token, bet: 50 });
+  ok(pl.j.error === 'ERR_VAL', '美元線押 50 點（超過 30）被擋', pl.j);
+  pl = await rgs('/ds/play', { sessionID: L.token, bet: 5, buy: 0 });
+  ok(pl.j.error === 'ERR_GLE' && /最高 300 點/.test(pl.j.message), '美元線購買花費 500 超過 300 被擋', pl.j);
+  L = await a2('/game/launch', { game_id: 'neon-city' });
+  au = await rgs('/wallet/authenticate', { sessionID: L.token });
+  ok(au.j.config.betLevels[0] === 100000 && au.j.config.betLevels.at(-1) === 30e6, 'NEON 美元線的級距 0.1～30', au.j.config.betLevels);
+  pl = await rgs('/wallet/play', { sessionID: L.token, amount: 150000, mode: 'base' }); await rgs('/wallet/end-round', { sessionID: L.token });
+  ok(pl.status === 200 && pl.j.round.amount === 150000, 'NEON 美元線押 0.15 點可以下注', pl.j.error);
+  let sv = await bossOk('/fx', { rates: { USD: 16.5 } });
+  L = await a2('/game/launch', { game_id: 'night-market-tycoon' }); au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(sv.ok && sv.changed === 1 && au.j.bets.at(-1) === 50 && au.j.max_buy === 500, '大股東把美元匯率改成 16.5：上限跟著變成 50／500', [au.j.bets.at(-1), au.j.max_buy]);
+  sv = await bossOk('/fx', { rates: { USD: 33 } });
+  ok((await bossOk('/fx')).items.find((x) => x.id === 'USD').max_bet === 30 && !(await bossOk('/fx', { rates: { USD: 0 } })).ok, '改回 33；匯率不能是 0');
+}
+
 // 重送保護、斷線續玩
 {
   const Ld = await ag('/game/launch', { game_id: 'night-market-tycoon' });
