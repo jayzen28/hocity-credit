@@ -191,3 +191,17 @@ for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn
   fs.writeFileSync(`lib/engines/${name}.js`, out);
   console.log(name, out.length);
 }
+
+// 夢幻娃娃機：抽「數學模型」那一段的常數（娃娃倍數、關卡、隱藏版、保夾模式的參數、對準判定）。
+// 獎池、連續沒中、關卡進度在信用盤是伺服器在管（lib/cl-engines.js），所以只拿常數，不拿畫面那份的開獎函式。
+{
+  const html = fs.readFileSync(`${root}/claw/index.html`, 'utf8');
+  const a = html.indexOf('// ================= 數學模型 ================='), b = html.indexOf('window.__math = ', a);
+  if (a < 0 || b < 0) throw new Error('claw: 找不到數學模型');
+  const body = html.slice(a, b).trimEnd();
+  const names = ['BETS', 'TARGET', 'BASE', 'HIDDEN', 'HID_K', 'HID_PMAX', 'MISS_LO', 'MISS_HI', 'CAP_BUY', 'CAP_FREE', 'BUY_ROWS', 'KINDS', 'STAGES', 'ACC_FULL', 'ACC_MAX', 'ACC_MIN', 'accOf', 'BUY_COST', 'BUY_SEC', 'BUY_C', 'BUY_PMAX', 'PLAY_SEC'];
+  for (const n of names) if (!new RegExp(`\\b${n}\\b`).test(body)) throw new Error('claw: 數學模型少了 ' + n);
+  const out = `// 由 dopeslot/claw/index.html 自動抽出（scripts/sync-engines.mjs），不要手改\nexport function make() {\nconst L = (zh) => zh, store = { get: (k, d) => d, set() {} }, window = {};\n${body}\nreturn { ${names.join(', ')} };\n}\n`;
+  fs.writeFileSync('lib/engines/cl_claw.js', out);
+  console.log('cl_claw', out.length);
+}

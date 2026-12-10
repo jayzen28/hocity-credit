@@ -31,6 +31,8 @@ export function modeName(x) {
   if (d.mn === 'mary') return `押 ${d.n || 1} 種水果` + (d.dbl ? `，比倍 ${d.dbl} 次` : '');
   if (d.mn === 'pin') return `投 ${d.coins || 1} 枚`;
   if (d.mn === 'poke') return `戳 ${d.n || 1} 格` + (d.per ? `（每格 ${fmt(d.per)}）` : '');
+  if (d.cl === 'grab') return (d.auto ? '自動下爪' : '下爪') + (d.kind && CL_NM[d.kind] ? `：${CL_NM[d.kind]}` : '');
+  if (d.cl === 'buy') return (d.free ? '免費保夾模式' : '保夾模式') + `，下爪 ${d.n || 0} 次`;
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -44,6 +46,8 @@ export function summary(x) {
   if (d.mn === 'mary') return modeName(x) + (x.payout > 0 ? '，中獎' : d.dbl ? '，比倍沒中' : '，未中獎');
   if (d.mn === 'pin') return modeName(x) + `，停在 x${d.m}，` + (x.payout > 0 ? '進紅燈格' : '沒進紅燈格');
   if (d.mn === 'poke') return modeName(x) + (d.wins ? `，中 ${d.wins} 格` : '，都沒中');
+  if (d.cl === 'grab') return modeName(x) + (x.payout > 0 ? '，夾中' + (d.hk > 1 ? `（隱藏版 ×${d.hk}）` : '') : '，' + (CL_OUT[d.out] || '沒夾中'));
+  if (d.cl === 'buy') return modeName(x) + (d.wins ? `，夾到 ${d.wins} 隻` : x.payout > 0 ? '，沒夾到，送安慰獎' : '，沒夾到');
   if (d.tb || d.bj) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
@@ -434,6 +438,30 @@ function mnSteps(r) {
   return out.join('');
 }
 
+// ---- 夢幻娃娃機 ----
+const CL_NM = { bunny: '小兔', penguin: '企鵝', kitten: '虎斑貓', bear: '泰迪熊', unicorn: '獨角獸', elephant: '天使小象', dragon: '金龍', panda: '鑽石熊貓', lion: '皇冠獅王' };
+const CL_M = { bunny: 2, penguin: 3, kitten: 5, bear: 8, unicorn: 20, elephant: 30, dragon: 50, panda: 88, lion: 188 };
+const CL_OUT = { win: '夾中', slip: '夾起來又滑掉', near: '差一點', empty: '落空' };
+const clGrabLine = (x, bet) => (x.kind && CL_NM[x.kind] ? `對準 <b>${CL_NM[x.kind]}</b>（獎金 ${fmt(Math.round(CL_M[x.kind] * bet * 100) / 100)}）` : '沒有對到娃娃') + `，${CL_OUT[x.out] || x.out}` + (x.hk > 1 ? `，是<b>隱藏版 ×${x.hk}</b>` : '');
+function clSteps(r) {
+  const out = [], bet = r.bet;
+  if (r.cl === 'grab') {
+    out.push(`<div class="bstep hd">每次 ${fmt(bet)} 點，${r.auto ? '自動' : '手動'}下爪（第 ${(r.stage || 0) + 1} 關）</div>`);
+    out.push(`<div class="bstep">${clGrabLine(r, bet)}${r.acc > 0 && r.acc < 1 ? '（下爪位置偏離中心）' : ''}　${hitTag(r.pay)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(r.pay)}</b> 點</div>`);
+    return out.join('');
+  }
+  const got = r.got || [], trig = r.trig ? r.trig.pay || 0 : 0;
+  out.push(`<div class="bstep hd">${r.free === 'clear' ? '免費保夾模式（六關全過贈送）' : r.free ? '免費保夾模式（連續沒夾中贈送）' : `保夾模式（花費 ${fmt(Math.round(100 * bet * 100) / 100)} 點）`}，每次 ${fmt(bet)} 點</div>`);
+  if (r.trig) out.push(`<div class="bstep">進保夾前的那一爪：${clGrabLine(r.trig, bet)}　${hitTag(r.trig.pay)}</div>`);
+  out.push(`<div class="bstep">90 秒內下爪 ${r.n || 0} 次，夾到 ${got.length} 隻</div>`);
+  got.forEach(([k, h, w], i) => out.push(`<div class="bstep">第 ${i + 1} 隻　<b>${CL_NM[k] || k}</b>${h > 1 ? `　隱藏版 ×${h}` : ''}　${hitTag(w)}</div>`));
+  if (r.gift) out.push(`<div class="bstep">一隻都沒夾到，送安慰獎：<b>${CL_NM[r.gift] || r.gift}</b>　${hitTag(r.total)}</div>`);
+  if (r.auto) out.push('<div class="bstep muted">保夾的時間到了沒有回來結算，系統代為結算。</div>');
+  out.push(`<div class="bstep fin">${r.trig ? `保夾夾到 ${fmt(r.total)} 點，連同前一爪，` : ''}派彩 <b>${fmt(Math.round((trig + (r.total || 0)) * 100) / 100)}</b> 點</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
@@ -442,6 +470,7 @@ export function detailHtml(b) {
   try {
     if (r.rc) steps = rcSteps(r);
     else if (r.mn) steps = mnSteps(r);
+    else if (r.cl) steps = clSteps(r);
     else if (r.tickets) steps = scSteps(r);
     else if (r.lt && LT_STEPS[r.lt]) steps = LT_STEPS[r.lt](r);
     else if (r.tb && TB_OUT[r.tb]) steps = tbSteps(r);

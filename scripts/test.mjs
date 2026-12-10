@@ -139,8 +139,8 @@ r = await mb('/report?parent=' + shId);
 ok(!r.ok, '看不到上線的報表', r);
 
 // NEON CITY（RGS 接口，伺服器算結果）
-r = await ag('/game/launch', { game_id: 'dreamy-claw' });
-ok(!r.ok && r.code === 'not_live', '還沒接的遊戲不能開', r);
+r = await ag('/game/launch', { game_id: 'no-such-game' });
+ok(!r.ok, '沒有的遊戲不能開', r);
 r = await ge('/game/launch', { game_id: 'neon-city' });
 ok(!r.ok, '總代不能開遊戲', r);
 r = await ag('/game/launch', { game_id: 'neon-city' });
@@ -604,7 +604,43 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
       '戳戳樂：每格 10／20／50／100 點、一次最多 5 格；戳 40 次額度與注單都對，連戳 5 格是一張注單', why || { e: e.map((x) => x.j.error), bal: await bal(), exp, n: list.length });
   }
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 34, '大廳有 34 款可以玩');
+// 夢幻娃娃機：一般下爪一爪一張注單；保夾（付費、免費）先扣住、結束才派彩，一場一張；獎池、關卡、連續沒中都在伺服器
+{
+  await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測娃娃機' });
+  const { CL } = await import('../lib/cl-engines.js'), KM = Object.fromEntries(CL.KINDS.map((k) => [k.id, k.m]));
+  const bal = async () => (await ge('/account/' + agId)).account.balance, r2 = (x) => Math.round(x * 100) / 100;
+  const mine = async (gid) => { const all = []; for (let pg = 1; ; pg++) { const it = (await ag('/bets?mine=1&game=' + gid + '&page=' + pg)).items || []; all.push(...it.map((x) => ({ ...x, detail: JSON.parse(x.detail || '{}') }))); if (it.length < 50) break; } return all; };
+  let rn = 0; const rid = () => 'clsuite' + Date.now().toString(36) + (rn++).toString().padStart(4, '0');
+  const gid = 'dreamy-claw', L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/cl/auth', S), b0 = await bal();
+  const G = (o) => rgs('/cl/grab', { ...S, rid: rid(), ...o });
+  ok(L.ok && /op_url=.*rgs%2Fcl/.test(L.url) && au.j.ok && au.j.bets.join() === '10,50,100,200,300,500,1000' && au.j.buy_bets.join() === '10,50,100' && au.j.round === null && au.j.balance === b0 && !/pool|miss|"cap"|"mx"/.test(JSON.stringify(au.j)), '娃娃機：可以進遊戲；押注 10～1000，保夾只有 10／50／100 買得到；獎池與上限的數字不送到畫面', { L, au: au.j });
+  const e = [await G({ bet: 15, kind: 'bunny', dist: 0 }), await G({ bet: 2000, kind: 'bunny', dist: 0 }), await G({ bet: 10, kind: 'lion', dist: 0 }), await rgs('/cl/buy', { ...S, bet: 200, rid: rid() })], ov = await G({ buy: true, kind: 'bunny', dist: 0 });
+  ok(e.every((x) => x.j.error === 'ERR_VAL') && ov.j.over === 1 && (await bal()) === b0, '娃娃機：沒有的押注、這一關沒有的娃娃、買不了的保夾都拒絕；沒開保夾時送保夾的一爪不成立', e.map((x) => x.j.error + ':' + x.j.message));
+  let exp = b0, good = true, why = null, stage = 0, pts = 0, wins = 0, rows = 0, buys = [];
+  const endFree = async (z) => { const en = await rgs('/cl/end', S); exp = r2(exp + z.j.pay + en.j.total); buys.push([z.j.round.id, 10, r2(z.j.pay + en.j.total)]); if (!en.j.ok || en.j.balance !== exp || en.j.stage !== stage || en.j.pts !== pts) { good = false; why = why || { en: en.j, exp, stage, pts }; } };
+  for (let n = 0; n < 160; n++) {
+    const ks = [...new Set(CL.STAGES[stage].rows.join(' ').split(' '))], kind = ks[ks.length - 1], o = { ...S, bet: 10, kind, dist: 0, auto: n % 4 === 0, rid: rid() }, z = await rgs('/cl/grab', o);
+    if (!z.j.ok) { good = false; why = why || z.j; break; }
+    if (z.j.out === 'win') { wins++; if (z.j.pay !== KM[kind] * 10 * z.j.hk) { good = false; why = why || { pay: z.j }; } pts += Math.round(z.j.pay / 10); if (pts >= CL.STAGES[stage].goal) { pts = 0; stage = stage === 5 ? 0 : stage + 1; } }
+    if (z.j.stage !== stage || z.j.pts !== pts) { good = false; why = why || { prog: z.j, stage, pts }; stage = z.j.stage; pts = z.j.pts; }
+    if (n % 9 === 0 && JSON.stringify((await rgs('/cl/grab', o)).j) !== JSON.stringify(z.j)) { good = false; why = why || 'replay'; }
+    if (z.j.free) { exp = r2(exp - 10); if (z.j.balance !== exp) { good = false; why = why || { held: z.j, exp }; } await endFree(z); } else { exp = r2(exp - 10 + z.j.pay); rows++; if (z.j.balance !== exp) { good = false; why = why || { z: z.j, exp }; } }
+  }
+  ok(good && (await bal()) === exp && wins > 5, `娃娃機：下爪 160 次（夾中 ${wins} 次）額度每一步都對，關卡與分數跟伺服器一致，重送不會多扣`, why || { bal: await bal(), exp });
+  // 故意夾空到進免費保夾
+  { let z = null, k = 0; for (; k < 40; k++) { z = await G({ bet: 10, kind: null, dist: 9 }); if (!z.j.ok || z.j.free) break; exp = r2(exp - 10); rows++; }
+    exp = r2(exp - 10); const held = z.j.balance, g1 = await G({ buy: true, kind: 'bunny', dist: 0 }), blocked = await G({ bet: 10, kind: 'bunny', dist: 0 }), en = await rgs('/cl/end', S), tot = en.j.total; exp = r2(exp + tot); buys.push([z.j.round.id, 10, tot]);
+    ok(z.j.free === 'miss' && k + 1 <= 30 && held === r2(exp - tot) && g1.j.ok && blocked.j.error === 'ERR_VAL' && en.j.ok && tot > 0 && en.j.balance === exp && en.j.stage === stage && en.j.pts === pts && (await rgs('/cl/end', S)).j.total === tot && (await bal()) === exp, `娃娃機：連續沒夾中（故意夾空 ${k + 1} 次）送免費保夾，押注先扣住，結束一起派彩（${tot}），關卡不變；重複結算不會多派`, { z: z.j, en: en.j, exp, k }); }
+  // 付費保夾、放著沒回來
+  { const z = await rgs('/cl/buy', { ...S, bet: 10, rid: rid() }); exp = r2(exp - 1000); let tot = 0, okG = true; for (let i = 0; i < 20; i++) { const g = await G({ buy: true, kind: ['bunny', 'penguin', 'kitten', 'bear', 'unicorn'][i % 5], dist: 0 }); if (!g.j.ok || g.j.balance !== exp) okG = false; tot = r2(tot + g.j.pay); if (g.j.total !== tot) okG = false; }
+    const a2 = await rgs('/cl/auth', S), en = await rgs('/cl/end', S); exp = r2(exp + en.j.total); buys.push([z.j.round.id, 1000, en.j.total]); stage = 0; pts = 0;
+    ok(z.j.ok && okG && a2.j.round && a2.j.round.pay === tot && a2.j.balance === r2(exp - en.j.total) && en.j.total === (tot || en.j.total) && (tot ? !en.j.gift : !!en.j.gift) && en.j.total <= 3000 && en.j.balance === exp && en.j.stage === 0 && en.j.pts === 0, `娃娃機：付費保夾先扣 1,000，20 爪累積 ${tot}，中途重新進來接得回來，結束派彩並回到第 1 關`, { z: z.j, a2: a2.j, en: en.j, tot });
+    const z2 = await rgs('/cl/buy', { ...S, bet: 10, rid: rid() }), bm = await bal(), sw0 = await bossOk('/cl/sweep', {}), bs = await bal(), sw = await bossOk('/cl/sweep', { all: true }), last = (await mine(gid))[0], ba = await bal(), bd = (await ag('/bet/' + last.id)).bet; exp = ba; buys.push([z2.j.round.id, 1000, last.payout]);
+    ok(z2.j.ok && sw0.settled === 0 && bs === bm && sw.settled >= 1 && last.round_id === z2.j.round.id && last.detail.auto === 1 && last.payout > 0 && ba === r2(bm + last.payout) && bd.result.cl === 'buy' && bd.result.gift && (await rgs('/cl/auth', S)).j.round === null && (await ge('/cl/sweep', {})).code === 'forbidden', '娃娃機：保夾放著沒回來，系統代為結算並送安慰獎（注單有標記）；時間還沒到的不會被結掉', { z2: z2.j, sw0, sw, last, bm, ba }); }
+  const all = await mine(gid), by = Object.fromEntries(all.map((x) => [x.round_id, x])), badBuy = buys.filter(([id, st, pay]) => !by[id] || by[id].stake !== st || by[id].payout !== pay || by[id].detail.cl !== 'buy');
+  ok(all.length === rows + buys.length && !badBuy.length && r2(b0 - all.reduce((a, x) => a + x.stake, 0) + all.reduce((a, x) => a + x.payout, 0)) === (await bal()), `娃娃機：注單 ${all.length} 張（一爪一張、一場保夾一張），下注與派彩合計跟額度變化一致`, { n: all.length, rows, buys: buys.length, badBuy });
+}
+ok((await ag('/lobby')).games.filter((x) => x.live).length === 35, '大廳有 35 款可以玩（全部）');
 
 
 // 遊戲開關（維護）
@@ -612,7 +648,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 34, '大廳有 34
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 36 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋34 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 37 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋35 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
@@ -654,7 +690,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 34, '大廳有 34
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 97 && li.items.length === 23 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：23 款（含 21 點 3 款、小遊戲 3 款）、預設都是原本的數字、上限 97', li.items);
+  ok(li.ok && li.max === 97 && li.items.length === 24 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：24 款（含 21 點 3 款、小遊戲 3 款、娃娃機）、預設都是原本的數字、上限 97', li.items);
   ok((await set('neon-city', 98)).code === 'rtp_max' && (await set('neon-city', 97.1)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 97% 一律拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
   ok((await bossOk('/game-rtp')).items.every((x) => x.target === null), '被拒絕的設定沒有存進去');
