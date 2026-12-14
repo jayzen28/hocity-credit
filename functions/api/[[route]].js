@@ -246,6 +246,7 @@ route('GET', '/me', async (ctx) => {
     children_balance: agg.given,
     child_level_name: canHaveChildren(me.level) ? LEVELS[me.level + 1] : null,
     game_cats: GAME_CATS,
+    view_days: viewDays(me), // 注單與報表可以查最近幾天
   });
 });
 
@@ -683,15 +684,28 @@ route('POST', '/game/demo-slot/spin', async (ctx) => {
 
 // ============ 注單／報表 ============
 const TZ = 8 * 3600; // 以台北時間切日
-function dayRange(url) {
+// ---- 注單保留與可查範圍（Jay 2026-12-14）----
+// 注單保留 3 個月，超過的永久刪除（purgeBatch）。可查範圍看「查的人」是哪一層：
+// 大股東 3 個月（92 天）；股東、總代、代理 45 天；會員、好友 14 天。注單列表、注單號查詢、注單明細、下線報表都照這個。
+const VIEW_DAYS = [92, 45, 45, 45, 14, 14];
+const viewDays = (me) => VIEW_DAYS[me.level] ?? 14;
+// 這個人最早可以查到哪一天（台北日期）、那一天 0 點是第幾秒
+function viewFloor(me) {
+  const date = new Date(Date.now() + TZ * 1000 - viewDays(me) * 86400e3).toISOString().slice(0, 10);
+  return { date, ts: Date.parse(date + 'T00:00:00Z') / 1000 - TZ, days: viewDays(me) };
+}
+function dayRange(url, me) {
   const today = new Date(Date.now() + TZ * 1000).toISOString().slice(0, 10);
   const re = /^\d{4}-\d{2}-\d{2}$/;
-  const from = re.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : today;
+  let from = re.test(url.searchParams.get('from') || '') ? url.searchParams.get('from') : today;
   const to = re.test(url.searchParams.get('to') || '') ? url.searchParams.get('to') : from;
+  const fl = viewFloor(me);
+  if (to < fl.date) throw new HttpError(`只能查最近 ${fl.days} 天內的資料`, 400, 'too_old');
+  if (from < fl.date) from = fl.date; // 起日太早：從最早能查的那一天開始
   const start = Date.parse(from + 'T00:00:00Z') / 1000 - TZ;
   const end = Date.parse(to + 'T00:00:00Z') / 1000 - TZ + 86400;
-  if (!(end > start) || end - start > 92 * 86400) throw new HttpError('日期區間最多 92 天');
-  return { from, to, start, end };
+  if (!(end > start) || end - start > 93 * 86400) throw new HttpError('日期區間最多 93 天');
+  return { from, to, start, end, min_date: fl.date, view_days: fl.days, floor: fl.ts };
 }
 // 某帳號整條線（含自己）的注單條件
 function lineCond(acc) {
@@ -704,7 +718,7 @@ route('GET', '/bets', async (ctx) => {
   const sp = ctx.url.searchParams;
   const id = Number(sp.get('account') || me.id);
   const acc = id === me.id ? me : await requireInMyLine(ctx.db, me, id);
-  const { from, to, start, end } = dayRange(ctx.url);
+  const { from, to, start, end, min_date, view_days, floor } = dayRange(ctx.url, me);
   const c = lineCond(acc);
   let where = `${c.sql} AND b.created_at >= ? AND b.created_at < ?`;
   const args = [...c.args, start, end];
@@ -714,15 +728,15 @@ route('GET', '/bets', async (ctx) => {
   if (sp.get('mine') === '1') { where += ' AND b.account_id = ?'; args.push(me.id); }
   const gid = (sp.get('game') || '').trim();
   if (gid) { where += ' AND b.game_id = ?'; args.push(gid); }
-  // no＝直接用注單號找（不管日期）
+  // no＝直接用注單號找（不管選的日期，但超過這個人可查天數的找不到）
   const no = (sp.get('no') || '').trim().toUpperCase();
-  if (no) { where = `${c.sql} AND b.bet_no = ?`; args.length = 0; args.push(...c.args, no); }
+  if (no) { where = `${c.sql} AND b.bet_no = ? AND b.created_at >= ?`; args.length = 0; args.push(...c.args, no, floor); }
   const page = Math.max(1, Number(sp.get('page') || 1) | 0), size = 50;
   const sum = await ctx.db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(b.stake),0) stake, COALESCE(SUM(b.payout),0) payout
     FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where}`).bind(...args).first();
   const rows = (await ctx.db.prepare(`SELECT b.id, b.bet_no, b.round_id, b.game_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at, p.username, p.level
     FROM bets b JOIN accounts p ON p.id = b.account_id WHERE ${where} ORDER BY b.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
-  return json({ ok: true, account: publicAccount(acc), from, to, page, size, summary: sum, items: rows.map((r) => ({ ...r, detail: viewDetail(me, r.detail), level_name: LEVELS[r.level] })) });
+  return json({ ok: true, account: publicAccount(acc), from, to, min_date, view_days, page, size, summary: sum, items: rows.map((r) => ({ ...r, detail: viewDetail(me, r.detail), level_name: LEVELS[r.level] })) });
 });
 
 // 派彩上限不讓玩家知道：這一局有沒有因為超過上限重開過（redrawn），只有大股東、股東看得到
@@ -735,7 +749,7 @@ function viewDetail(me, detail) {
 // 注單明細：自己的注單，或自己整條線底下的注單。帶完整結果（盤面每一步）；NEON CITY 另外給重播網址
 // ---- 舊盤面封存 ----
 // 主庫（D1）只留最近 30 天的盤面過程；更舊的打包壓縮搬到 R2（env.ARCHIVE），bets.arch_key 記在哪個檔。
-// 金額、注單號、摘要（detail）永遠留在主庫，報表不受影響；查舊注單明細或重播時再從封存檔拿回來。
+// 金額、注單號、摘要（detail）留在主庫，報表不受影響；查舊注單明細或重播時再從封存檔拿回來。整筆注單滿 3 個月後刪除（purgeBatch）。
 // Pages 沒有排程，所以是「有請求進來時順便做」：每 10 分鐘最多一批（有積壓時每分鐘一批），一批 500 筆。
 const ARCH_BATCH = 500;
 const archAfterSec = (env) => (env && env.ARCHIVE_AFTER_SEC != null && env.ARCHIVE_AFTER_SEC !== '' ? Number(env.ARCHIVE_AFTER_SEC) : 30 * 86400);
@@ -770,10 +784,58 @@ async function archiveBatch(env) {
   } else await kvSet(db, 'arch_upto', last).run();
   return { moved: n, upto: last, more: full && cut < 0 };
 }
+// ---- 超過 3 個月的注單永久刪除（Jay 2026-12-14：注單保留 3 個月）----
+// 大股東最多查 92 天前那一天的 0 點，所以留 94 天再刪，查得到的範圍一定都還在。
+// 一起刪的：那些注單在封存空間的盤面檔、額度紀錄裡同一段時間的「下注／派彩」明細（上下線給額度、收回的紀錄不刪）。
+const PURGE_BATCH = 1000;
+const keepSec = (env) => (env && env.KEEP_SEC != null && env.KEEP_SEC !== '' ? Number(env.KEEP_SEC) : 94 * 86400);
+async function purgeBatch(env) {
+  const db = env.DB, bucket = env.ARCHIVE;
+  if (!db) return { purged: 0 };
+  const cutoff = now() - keepSec(env);
+  let purged = 0, files = 0, more = false;
+  // 注單：id 越小越舊，從最舊的開始看，一筆就知道要不要做
+  const nx = await db.prepare('SELECT created_at FROM bets ORDER BY id LIMIT 1').first();
+  if (nx && nx.created_at < cutoff) {
+    let rows = (await db.prepare('SELECT id, created_at, arch_key FROM bets ORDER BY id LIMIT ?').bind(PURGE_BATCH).all()).results || [];
+    const full = rows.length === PURGE_BATCH;
+    const cut = rows.findIndex((r) => r.created_at >= cutoff);
+    if (cut >= 0) rows = rows.slice(0, cut);
+    if (rows.length) {
+      const last = rows[rows.length - 1].id;
+      // 封存檔名是 boards/<第一筆 id>-<最後一筆 id>：整個檔的注單都在這次刪除範圍內才刪檔（跨到下一批的，下一批再刪）
+      const keys = [...new Set(rows.map((r) => r.arch_key).filter(Boolean))].filter((k) => { const m = /-(\d+)\.json\.gz$/.exec(k); return m && Number(m[1]) <= last; });
+      if (bucket && keys.length) await bucket.delete(keys);
+      await db.prepare('DELETE FROM bets WHERE id <= ?').bind(last).run();
+      purged = rows.length; files = keys.length; more = full && cut < 0;
+    }
+  }
+  // 額度紀錄裡的下注／派彩明細：照 id 一段一段往前清
+  const st = await db.prepare("SELECT v FROM kv WHERE k = 'purge_cl_upto'").first();
+  const upto = st ? Number(st.v) || 0 : 0;
+  const cn = await db.prepare('SELECT created_at FROM credit_log WHERE id > ? ORDER BY id LIMIT 1').bind(upto).first();
+  let logs = 0;
+  if (cn && cn.created_at < cutoff) {
+    let rows = (await db.prepare('SELECT id, created_at FROM credit_log WHERE id > ? ORDER BY id LIMIT ?').bind(upto, PURGE_BATCH * 2).all()).results || [];
+    const full = rows.length === PURGE_BATCH * 2;
+    const cut = rows.findIndex((r) => r.created_at >= cutoff);
+    if (cut >= 0) rows = rows.slice(0, cut);
+    if (rows.length) {
+      const last = rows[rows.length - 1].id;
+      const out = await db.batch([
+        db.prepare("DELETE FROM credit_log WHERE id > ? AND id <= ? AND type IN ('bet', 'win')").bind(upto, last),
+        kvSet(db, 'purge_cl_upto', last),
+      ]);
+      logs = (out[0] && out[0].meta && out[0].meta.changes) || 0;
+      if (full && cut < 0) more = true;
+    }
+  }
+  return { purged, logs, files, more };
+}
 let ARCH_CHECK = 0;
 function maybeArchive(ctx) {
   const env = ctx.env;
-  if (!env || !env.ARCHIVE || !env.DB || !ctx.waitUntil) return;
+  if (!env || !env.DB || !ctx.waitUntil) return;
   const ms = Date.now();
   if (ms - ARCH_CHECK < 60000) return; // 同一台機器一分鐘最多問一次
   ARCH_CHECK = ms;
@@ -784,7 +846,8 @@ function maybeArchive(ctx) {
       const r = await env.DB.prepare("INSERT INTO kv (k, v) VALUES ('arch_next', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(kv.v AS INTEGER) <= ?").bind(String(t + 600), t).run();
       if (!(r.meta && r.meta.changes)) return;
       const out = await archiveBatch(env);
-      if (out.more) await kvSet(env.DB, 'arch_next', t + 60).run(); // 還有積壓：一分鐘後再做一批
+      const pg = await purgeBatch(env);
+      if (out.more || pg.more) await kvSet(env.DB, 'arch_next', t + 60).run(); // 還有積壓：一分鐘後再做一批
     } catch (e) { console.error('archive', e); }
   })());
 }
@@ -807,7 +870,10 @@ route('POST', '/archive/run', async (ctx) => {
   if (!ctx.env.ARCHIVE) throw new HttpError('封存空間還沒設定', 500, 'no_bucket');
   let moved = 0, out = {};
   for (let i = 0; i < 10; i++) { out = await archiveBatch(ctx.env); moved += out.moved || 0; if (!out.more) break; }
-  return json({ ok: true, moved, upto: out.upto || 0, more: !!out.more });
+  // 順便把超過保留期限（3 個月）的注單刪掉
+  let purged = 0, logs = 0, files = 0, pg = {};
+  for (let i = 0; i < 10; i++) { pg = await purgeBatch(ctx.env); purged += pg.purged || 0; logs += pg.logs || 0; files += pg.files || 0; if (!pg.more) break; }
+  return json({ ok: true, moved, upto: out.upto || 0, more: !!out.more || !!pg.more, purged, purged_logs: logs, purged_files: files });
 });
 
 route('GET', '/bet/(\\d+)', async (ctx) => {
@@ -815,7 +881,7 @@ route('GET', '/bet/(\\d+)', async (ctx) => {
   const c = lineCond(me);
   const b = await ctx.db.prepare(`SELECT b.id, b.bet_no, b.round_id, b.game_id, b.game_name, b.cat, b.stake, b.payout, b.status, b.detail, b.created_at,
       b.bal_before, b.bal_after, b.ip, b.ua, b.result, b.arch_key, b.account_id, p.username, p.level
-    FROM bets b JOIN accounts p ON p.id = b.account_id WHERE b.id = ? AND (b.account_id = ? OR ${c.sql})`).bind(Number(ctx.params[0]), me.id, ...c.args).first();
+    FROM bets b JOIN accounts p ON p.id = b.account_id WHERE b.id = ? AND (b.account_id = ? OR ${c.sql}) AND b.created_at >= ?`).bind(Number(ctx.params[0]), me.id, ...c.args, viewFloor(me).ts).first();
   if (!b) throw new HttpError('找不到這筆注單', 404);
   const mine = b.account_id === me.id;
   let det = {}; try { det = JSON.parse(viewDetail(me, b.detail) || '{}'); } catch {}
@@ -838,7 +904,7 @@ route('GET', '/report', async (ctx) => {
   const me = await requireLogin(ctx);
   const id = Number(ctx.url.searchParams.get('parent') || me.id);
   const p = id === me.id ? me : await requireInMyLine(ctx.db, me, id);
-  const { from, to, start, end } = dayRange(ctx.url);
+  const { from, to, start, end, min_date, view_days } = dayRange(ctx.url, me);
   const v = p.level;
   // 這個帳號的實拿占成 %：大股東 100 − s1；第 1～3 層 s_v − s_(v+1)（s4 視為 0）；會員以下沒有
   const cut = v === 0 ? '(100 - b.s1)' : v === 1 ? '(b.s1 - b.s2)' : v === 2 ? '(b.s2 - b.s3)' : v === 3 ? 'b.s3' : '0';
@@ -872,7 +938,7 @@ route('GET', '/report', async (ctx) => {
     const a = pid === p.id ? p : await getAccount(ctx.db, pid);
     crumbs.push({ id: a.id, username: a.username, level_name: LEVELS[a.level] });
   }
-  return json({ ok: true, account: publicAccount(p), from, to, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
+  return json({ ok: true, account: publicAccount(p), from, to, min_date, view_days, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
 });
 
 // ============ 開遊戲／RGS 接口 ============

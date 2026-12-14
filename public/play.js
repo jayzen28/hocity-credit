@@ -82,7 +82,7 @@ async function loadBets(reset) {
   P.loading = true;
   const list = $('plist');
   if (reset) { P.page = 1; list.innerHTML = '<div class="pmsg">載入中…</div>'; }
-  const back = +P.back, from = back === 7 ? day(6) : day(back), to = back === 7 ? day(0) : day(back);
+  const back = +P.back, from = back > 1 ? day(back - 1) : day(back), to = back > 1 ? day(0) : day(back);
   try {
     const d = await api(`/bets?mine=1&from=${from}&to=${to}&page=${P.page}${P.scope === 'this' ? '&game=' + encodeURIComponent(GAME) : ''}`);
     const s = d.summary;

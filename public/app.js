@@ -477,15 +477,21 @@ async function viewRep() {
   const a = S.me.account, R = S.rep;
   if (!R.mode) R.mode = a.can_have_children ? 'report' : 'bets';
   if (!R.from) { R.from = today(); R.to = today(); }
+  // 可以查最近幾天：會員、好友 14 天；股東、總代、代理 45 天；大股東 3 個月（伺服器也會擋）
+  const VD = S.me.view_days || 14, minDay = daysAgo(VD);
+  if (R.to < minDay) R.to = today();
+  if (R.from < minDay) R.from = minDay;
+  const quick = [[0, '今天'], [1, '昨天'], [7, '近 7 天'], ...(VD >= 30 ? [[30, '近 30 天']] : [[VD, `近 ${VD} 天`]]), ...(VD >= 90 ? [[90, '近 90 天']] : VD >= 45 ? [[45, '近 45 天']] : [])];
   v.innerHTML = `
     <div class="seg">${a.can_have_children ? `<button data-mode="report" class="${R.mode === 'report' ? 'on' : ''}">下線報表</button>` : ''}<button data-mode="bets" class="${R.mode === 'bets' ? 'on' : ''}">投注紀錄</button></div>
     <form class="card filt" id="rf">
-      <div><label>從</label><input type="date" name="from" value="${R.from}"></div>
-      <div><label>到</label><input type="date" name="to" value="${R.to}"></div>
+      <div><label>從</label><input type="date" name="from" value="${R.from}" min="${minDay}" max="${today()}"></div>
+      <div><label>到</label><input type="date" name="to" value="${R.to}" min="${minDay}" max="${today()}"></div>
       ${R.mode === 'bets' ? `<div><label>玩家帳號（可空白）</label><input name="user" value="${esc(R.user)}" placeholder="全部"></div>
         <div><label>注單號（有填就只找這一筆）</label><input name="no" value="${esc(R.no || '')}" placeholder="例 TE261210-000123" autocapitalize="characters"></div>` : ''}
-      <div class="quick"><button type="button" class="btn ghost sm" data-q="0">今天</button><button type="button" class="btn ghost sm" data-q="1">昨天</button><button type="button" class="btn ghost sm" data-q="7">近 7 天</button><button type="button" class="btn ghost sm" data-q="30">近 30 天</button></div>
+      <div class="quick">${quick.map(([n, t]) => `<button type="button" class="btn ghost sm" data-q="${n}">${t}</button>`).join('')}</div>
       <button class="btn">查詢</button>
+      <div class="hint" id="vdHint">${S.me.account.level === 0 ? '注單保留 3 個月，超過的會自動刪除。' : `可以查最近 ${VD} 天內的${a.can_have_children ? '報表與' : ''}注單。`}</div>
     </form>
     <div id="rv"><div class="center muted">載入中…</div></div>`;
   v.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { R.mode = b.dataset.mode; R.page = 1; viewRep(); });
