@@ -97,6 +97,8 @@ function renderChangePw(forced) {
   f.onsubmit = (e) => { e.preventDefault(); submitting(f.querySelector('button'), async () => { await api('/me/password', formData(f)); toast('密碼已修改'); closeModal(); await boot(); }); };
 }
 
+async function logout() { try { await api('/logout', {}); } catch {} S.me = null; S.preview = null; renderLogin(); }
+
 // ---------- 主畫面 ----------
 async function boot() {
   try { S.me = await api('/me'); } catch { return; }
@@ -123,11 +125,13 @@ function render() {
     <div class="top"><div class="in">
       <div class="brand">豪彩城<small>信用版 DEMO</small></div><div class="sp"></div>${themeBtn()}
       <div class="who"><b>${esc(a.username)}</b> · ${esc(a.level_name)}${m.line && m.line.code ? ` · 代號 ${esc(m.line.code)}` : ''}<br><span class="muted">手上 <span class="num">${fmt(a.balance)}</span> 點</span></div>
+      <button class="btn ghost sm logout-btn" id="hdrOut">登出</button>
     </div></div>
     <div class="shell">
       <nav class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav>
       <main class="wrap" id="view"></main>
     </div>`;
+  document.getElementById('hdrOut').onclick = logout;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
     S.tab = b.dataset.tab;
     if (S.tab === 'down') S.parent = null;
@@ -143,7 +147,7 @@ function summaryCard() {
     <div class="stat"><div class="k">手上額度</div><div class="v num">${fmt(a.balance)}</div><div class="hint">${money(a.balance, line)}</div></div>
     ${a.can_have_children ? `<div class="stat"><div class="k">已分給${esc(m.child_level_name)}</div><div class="v num">${fmt(m.children_balance)}</div><div class="hint">${fmt(m.children)} 個帳號</div></div>` : ''}
     ${a.has_share ? `<div class="stat"><div class="k">占成</div><div class="v num">${a.share_pct}%</div></div>` : ''}
-    ${line ? `<div class="stat"><div class="k">幣別／幣值</div><div class="v num" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} ${esc(line.currency_name || '')}</div></div>` : ''}
+    ${line && line.currency ? `<div class="stat"><div class="k">幣別／幣值</div><div class="v num" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} ${esc(line.currency_name || '')}</div></div>` : ''}
   </div>
   ${m.eff_status !== 'active' ? `<div class="card" style="border-color:var(--warn)">帳號目前「${m.eff_status === 'nobet' ? '停押' : esc(m.eff_status)}」，不能下注或開新帳號。</div>` : ''}`;
 }
@@ -231,7 +235,7 @@ async function openAccount(id) {
     <div class="card stats">
       <div class="stat"><div class="k">手上額度</div><div class="v num">${fmt(a.balance)}</div><div class="hint">${money(a.balance, line)}</div></div>
       ${a.has_share ? `<div class="stat"><div class="k">占成</div><div class="v num">${a.share_pct}%</div></div>` : ''}
-      ${line ? `<div class="stat"><div class="k">代號／幣別</div><div class="v" style="font-size:16px">${esc(line.code || '—')} · ${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} · ${line.ip_lock ? '限 ' + esc(line.ip_countries) + ' 登入' : '不限地區'}</div></div>` : ''}
+      ${line ? `<div class="stat"><div class="k">${line.currency ? '代號／幣別' : '代號'}</div><div class="v" style="font-size:16px">${esc(line.code || '—')}${line.currency ? ` · ${esc(line.currency_name || '—')}` : ''}</div><div class="hint">${line.currency ? `1 點 = ${line.unit_value ?? '—'} · ` : ''}${line.ip_lock ? '限 ' + esc(line.ip_countries) + ' 登入' : '不限地區'}</div></div>` : ''}
     </div>
     <h3>給／收回額度</h3>
     <form id="cf"><div class="row"><input name="amount" inputmode="decimal" placeholder="點數"><input name="memo" placeholder="備註（例：12/10 回帳 5 萬）"></div>
@@ -397,7 +401,7 @@ function lobbyHtml(d) {
   return `
     <div class="card stats">
       <div class="stat"><div class="k">可用額度</div><div class="v num" id="lobbyBal">${fmt(d.account.balance)}</div><div class="hint">${money(d.account.balance, line)}</div></div>
-      ${line ? `<div class="stat"><div class="k">幣別</div><div class="v" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'}</div></div>` : ''}
+      ${line && line.currency ? `<div class="stat"><div class="k">幣別</div><div class="v" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'}</div></div>` : ''}
     </div>
     ${d.eff_status === 'nobet' ? '<div class="card" style="border-color:var(--warn)">帳號停押中，暫時不能下注。</div>' : ''}
     <h2>測試遊戲 <span class="muted" style="font-size:13px;font-weight:400">伺服器算結果，真的扣額度、會進注單和報表</span></h2>
@@ -590,7 +594,7 @@ function viewAcc() {
       <div class="row" style="margin-top:14px"><button class="btn ghost" id="cp">修改密碼</button><button class="btn red" id="lo">登出</button></div>
     </div>`;
   document.getElementById('cp').onclick = () => renderChangePw(false);
-  document.getElementById('lo').onclick = async () => { await api('/logout', {}); S.me = null; renderLogin(); };
+  document.getElementById('lo').onclick = logout;
   if (a.level === 0) { viewSwitch(); viewRtp(); viewFx(); }
 }
 // 大股東：每款遊戲的 RTP。空白＝用遊戲原本的數字；上限寫死在伺服器，這裡改不了

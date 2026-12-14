@@ -23,6 +23,7 @@ button, input, select { font: inherit; }
 .top .sp { flex: 1; }
 .who { text-align: right; font-size: 13px; line-height: 1.3; }
 .who b { color: var(--gold2); }
+.top .logout-btn { flex: 0 0 auto; padding: 6px 12px; font-size: 13px; }
 
 .card { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin: 12px 0; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
@@ -151,6 +152,8 @@ html[data-theme=light] .badge.active { border-color: rgba(21,128,61,.35); }
   .brand small { display: none; }
   .theme-btn { margin-right: 0; padding: 4px 9px; font-size: 12px; }
   .who { white-space: nowrap; font-size: 12px; }
+  .top .in { gap: 8px; padding-left: 12px; padding-right: 12px; }
+  .top .logout-btn { padding: 5px 9px; font-size: 12px; }
 }
 .formerr { margin: 10px 0 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--red2); color: var(--red2); background: rgba(220,40,60,.08); font-size: 14px; }
 a { color: var(--gold); }
@@ -187,3 +190,6 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--line2); }
 .game.soon img { filter: grayscale(.55) brightness(.7); }
 .gsoon { position: absolute; top: 6px; right: 6px; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.65); color: #ddd; }
 /* 遊戲中：上方固定列＋全螢幕遊戲 */
+/* 紀錄頁：操作內容很長時換行，不要把手機畫面撐寬（撐寬會把上面的登出鈕推出畫面） */
+#ol, #cl { overflow-x: auto; }
+#ol .hint { word-break: break-all; overflow-wrap: anywhere; }

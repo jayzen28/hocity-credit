@@ -88,6 +88,13 @@ async function lineInfo(db, acc) {
   };
 }
 
+// 能下注的帳號（代理、會員、好友）看不到自己這條線的幣別和幣值（Jay 2026-12-14）：只留代號與登入地區
+function lineForViewer(me, line) {
+  if (!line || !canBet(me.level)) return line;
+  const { currency, currency_name, unit_value, ...rest } = line;
+  return rest;
+}
+
 // 股東開了 IP 綁定時，整條線只能從指定國家連線（大股東不受限）
 async function checkCountry(db, acc, request, line) {
   const info = line !== undefined ? line : await lineInfo(db, acc);
@@ -240,7 +247,7 @@ route('GET', '/me', async (ctx) => {
     account: publicAccount(me),
     eff_status: me.eff_status,
     must_change_pw: !!me.must_change_pw,
-    line: await lineInfo(ctx.db, me),
+    line: lineForViewer(me, await lineInfo(ctx.db, me)),
     rates: me.level === LV.BOSS ? null : await ratesOf(ctx.db, me.id),
     children: agg.n,
     children_balance: agg.given,
@@ -309,7 +316,7 @@ route('GET', '/account/(\\d+)', async (ctx) => {
     direct: t.parent_id === me.id,
     parent: { id: parent.id, username: parent.username, level_name: LEVELS[parent.level], balance: parent.balance },
     rates: await ratesOf(ctx.db, t.id),
-    line: await lineInfo(ctx.db, t),
+    line: lineForViewer(me, await lineInfo(ctx.db, t)),
     caps: await capsOf(ctx.db, parent),
     child_level_name: canHaveChildren(t.level) ? LEVELS[t.level + 1] : null,
   });
@@ -526,7 +533,7 @@ async function lobbyFor(db, acc, env) {
     ok: true,
     account: publicAccount(acc),
     eff_status: await effectiveStatus(db, acc),
-    line,
+    line: lineForViewer(acc, line), // 大廳是能下注帳號看到的畫面：不帶幣別
     cats: LOBBY_CATS,
     games: GAMES.map((g) => ({ id: g.id, cat: g.cat, name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: live(g), maint: live(g) && gameOff(sw, g.id) })),
     demo_maint: gameOff(sw, 'demo-slot'),
@@ -557,7 +564,7 @@ route('GET', '/account/(\\d+)/new-child', async (ctx) => {
     parent: publicAccount(p),
     child_level: p.level + 1,
     child_level_name: LEVELS[p.level + 1],
-    line: await lineInfo(ctx.db, p),
+    line: lineForViewer(me, await lineInfo(ctx.db, p)),
     caps: await capsOf(ctx.db, p),
     currencies: CURRENCIES,
   });
