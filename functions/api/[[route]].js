@@ -570,20 +570,24 @@ route('GET', '/account/(\\d+)/new-child', async (ctx) => {
   });
 });
 
-// 額度紀錄（自己或線下任何帳號）
+// 額度紀錄（自己或線下任何帳號）：只列上下線之間的轉入／轉出（Jay 2026-12-14），每一注的下注、派彩看注單
+// dir＝in 只看轉入、out 只看轉出，其他＝全部
 route('GET', '/credit-log', async (ctx) => {
   const me = await requireLogin(ctx);
   const id = Number(ctx.url.searchParams.get('account') || me.id);
   if (id !== me.id) await requireInMyLine(ctx.db, me, id);
+  const dir = ctx.url.searchParams.get('dir');
+  const sign = dir === 'in' ? ' AND l.amount > 0' : dir === 'out' ? ' AND l.amount < 0' : '';
   const rows = (await ctx.db.prepare(`SELECT l.*, c.username AS counterpart_name, o.username AS operator_name
     FROM credit_log l LEFT JOIN accounts c ON c.id = l.counterpart LEFT JOIN accounts o ON o.id = l.operator_id
-    WHERE l.account_id = ? ORDER BY l.id DESC LIMIT 200`).bind(id).all()).results;
+    WHERE l.account_id = ? AND l.type NOT IN ('bet', 'win', 'refund')${sign} ORDER BY l.id DESC LIMIT 200`).bind(id).all()).results;
   return json({ ok: true, items: rows });
 });
 
-// 操作日誌：大股東看全部，其他人看自己線下
+// 操作日誌：大股東看全部，其他人看自己線下；會員、好友不開放（Jay 2026-12-14）
 route('GET', '/op-log', async (ctx) => {
   const me = await requireLogin(ctx);
+  if (me.level >= LV.MEMBER) throw new HttpError('沒有權限查看操作日誌', 403, 'forbidden');
   const rows = (await ctx.db.prepare(`SELECT l.id, l.action, l.detail, l.ip, l.created_at, o.username AS operator_name, t.username AS target_name
     FROM op_log l JOIN accounts o ON o.id = l.operator_id LEFT JOIN accounts t ON t.id = l.target_id
     WHERE o.path LIKE ? OR t.path LIKE ? ORDER BY l.id DESC LIMIT 200`).bind(me.path + '%', me.path + '%').all()).results;

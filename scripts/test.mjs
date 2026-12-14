@@ -765,6 +765,17 @@ const cl = await bossOk('/credit-log');
 ok(cl.ok && cl.items.some((x) => x.type === 'system'), '大股東額度紀錄有系統加額度');
 const ol = await ge('/op-log');
 ok(ol.ok && ol.items.length > 0, '操作日誌');
+// 額度紀錄只列轉入／轉出（Jay 12/14）；會員、好友看不到操作日誌
+const agL = await loginAs(code + 'ag' + sfx, 'Pass12345'); // 前面的代理連線可能已經被單一登入踢掉，重新登入
+const agCl = await agL('/credit-log'), agIn = await agL('/credit-log?dir=in'), agOut = await agL('/credit-log?dir=out');
+ok(agCl.ok && agCl.items.length > 0 && agCl.items.every((x) => !['bet', 'win', 'refund'].includes(x.type)), '代理下過注，額度紀錄裡沒有下注／派彩', agCl.items && agCl.items.map((x) => x.type));
+ok(agIn.ok && agIn.items.length > 0 && agIn.items.every((x) => x.amount > 0) && agOut.ok && agOut.items.every((x) => x.amount < 0) && agIn.items.length + agOut.items.length === agCl.items.length, '轉入只有正的、轉出只有負的，加起來等於全部', [agIn.items.length, agOut.items.length, agCl.items.length]);
+const mm = await agL('/account', { username: code + 'lg' + sfx, password: 'Pass1234', rates: rates(0.5), credit: 100 });
+const mmc = await loginAs(code + 'lg' + sfx, 'Pass1234', 'Pass12345');
+const mmOl = await mmc('/op-log'), mmCl = await mmc('/credit-log?dir=in');
+ok(mm.ok && !mmOl.ok && mmOl.code === 'forbidden' && mmCl.ok && mmCl.items.length === 1 && mmCl.items[0].amount === 100, '會員：看不到操作日誌，額度紀錄有上線給的 100', [mm, mmOl, mmCl.items]);
+const agOl = await agL('/op-log');
+ok(agOl.ok && agOl.items.some((x) => x.action === 'create_account' && x.target_name === code + 'lg' + sfx), '代理看得到自己開會員的操作日誌');
 
 console.log(`通過 ${pass}，失敗 ${failN}`);
 process.exit(failN ? 1 : 0);

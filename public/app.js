@@ -315,12 +315,20 @@ function bindShareholderFields(root) {
 async function refreshMe() { S.me = await api('/me'); const w = document.querySelector('.who'); if (w) { const a = S.me.account; w.querySelector('.muted').innerHTML = `手上 <span class="num">${fmt(a.balance)}</span> 點`; } }
 
 const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳' };
-async function loadCreditLog(id, el) {
+// 額度紀錄：只有上下線之間的轉入／轉出（下注、派彩看注單）；可切 全部／轉入／轉出
+async function loadCreditLog(id, el, dir = '') {
+  if (!el.dataset.seg) {
+    el.dataset.seg = '1';
+    el.insertAdjacentHTML('beforebegin', `<div class="seg cl-seg">${[['', '全部'], ['in', '轉入'], ['out', '轉出']].map(([k, n]) => `<button data-dir="${k}" class="${k === dir ? 'on' : ''}">${n}</button>`).join('')}</div>`);
+    const seg = el.previousElementSibling;
+    seg.querySelectorAll('button').forEach((b) => b.onclick = () => { seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); el.textContent = '載入中…'; loadCreditLog(id, el, b.dataset.dir); });
+  }
   try {
-    const d = await api('/credit-log' + (id ? '?account=' + id : ''));
+    const qs = new URLSearchParams(); if (id) qs.set('account', id); if (dir) qs.set('dir', dir);
+    const d = await api('/credit-log?' + qs);
     el.innerHTML = d.items.length ? `<table class="t"><tr><th>時間</th><th>類型</th><th class="r">點數</th><th class="r">餘額</th><th>對象／備註</th></tr>${d.items.map((r) => `
       <tr><td>${dt(r.created_at)}</td><td>${LOG_TYPE[r.type] || r.type}</td><td class="r num ${r.amount >= 0 ? 'pos' : 'neg'}">${r.amount >= 0 ? '+' : ''}${fmt(r.amount)}</td>
-      <td class="r num">${fmt(r.balance_after)}</td><td>${esc(r.counterpart_name || '')}${r.operator_name && r.operator_name !== r.counterpart_name ? ` <span class="muted">（${esc(r.operator_name)} 操作）</span>` : ''}${r.memo ? ' · ' + esc(r.memo) : ''}</td></tr>`).join('')}</table>` : '還沒有紀錄';
+      <td class="r num">${fmt(r.balance_after)}</td><td>${esc(r.counterpart_name || '')}${r.operator_name && r.operator_name !== r.counterpart_name ? ` <span class="muted">（${esc(r.operator_name)} 操作）</span>` : ''}${r.memo ? ' · ' + esc(r.memo) : ''}</td></tr>`).join('')}</table>` : (dir === 'in' ? '沒有轉入紀錄' : dir === 'out' ? '沒有轉出紀錄' : '還沒有紀錄');
   } catch (e) { el.textContent = e.message; }
 }
 
@@ -573,14 +581,43 @@ async function openBet(id) {
 
 // ---------- 紀錄 ----------
 const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', preview_lobby: '預覽前台' };
+// 操作日誌的內容翻成白話（原本存的是程式用的資料）
+const ST_NAME = { active: '正常', nobet: '停押', frozen: '凍結', disabled: '停用' };
+const SET_NAME = { nickname: '暱稱', note: '備註', share_pct: '占成', rates: '退水', currency: '幣別', unit_value: '幣值', ip_lock: '綁定國家 IP', ip_countries: '可登入地區', code: '代號' };
+function ratesText(r) { if (!r || typeof r !== 'object') return ''; const cats = (S.me && S.me.game_cats) || []; return cats.filter((c) => r[c.id] != null).map((c) => `${c.name} ${r[c.id]}%`).join('、'); }
+function setVal(k, v) {
+  if (k === 'share_pct') return v + '%';
+  if (k === 'rates') return ratesText(v);
+  if (k === 'ip_lock') return v ? '開' : '關';
+  if (k === 'currency') { const c = CURS.find((x) => x[0] === v); return c ? c[1] : String(v); }
+  if (v === '' || v == null) return '（空白）';
+  return String(v);
+}
+function opText(r) {
+  let d = {}; try { d = JSON.parse(r.detail || '{}') || {}; } catch {}
+  const memo = d.memo ? `（備註：${esc(d.memo)}）` : '';
+  switch (r.action) {
+    case 'create_account': return [`開${esc(d.level || '')}帳號，上線 ${esc(d.parent || '')}`, d.share ? `占成 ${d.share}%` : '', d.credit ? `給額度 ${fmt(d.credit)}` : '', d.rates ? `退水 ${esc(ratesText(d.rates))}` : '', d.code ? `代號 ${esc(d.code)}` : '', d.currency ? `幣別 ${esc(setVal('currency', d.currency))}` : '', d.unit_value != null ? `1 點 = ${d.unit_value}` : ''].filter(Boolean).join('，');
+    case 'give_credit': return `從 ${esc(d.parent || '上線')} 撥 ${fmt(d.amount)} 點過去${memo}`;
+    case 'take_credit': return `收回 ${fmt(Math.abs(d.amount))} 點到 ${esc(d.parent || '上線')}${memo}`;
+    case 'update_settings': { const t = Object.entries(d).map(([k, v]) => `${SET_NAME[k] || esc(k)}改成 ${esc(setVal(k, v))}`); return t.length ? t.join('，') : ''; }
+    case 'set_status': return `狀態從「${ST_NAME[d.from] || esc(d.from || '')}」改成「${ST_NAME[d.to] || esc(d.to || '')}」`;
+    case 'set_game_switch': return `${esc(d.game || '')}${d.off ? ' 關閉維護' : ' 重新開放'}`;
+    case 'set_game_rtp': return `${esc(d.game || '')} RTP ${d.target == null ? '恢復成遊戲原本的數字' : '設成 ' + d.target + '%'}`;
+    case 'set_fx': return Object.entries(d).map(([k, v]) => `${esc(setVal('currency', k))} 1 = 台幣 ${v}`).join('，');
+    default: return '';
+  }
+}
 async function viewLog() {
   const v = document.getElementById('view');
-  v.innerHTML = `<h2>我的額度紀錄</h2><div class="card" id="cl">載入中…</div><h2>操作日誌</h2><div class="card" id="ol">載入中…</div>`;
+  const showOp = S.me.account.level < 4; // 會員、好友不看操作日誌
+  v.innerHTML = `<h2>額度紀錄</h2><div class="hint" style="margin:-4px 0 8px">上下線之間的轉入、轉出。每一注的下注和派彩請到「報表注單」看。</div><div class="card" id="cl">載入中…</div>${showOp ? '<h2>操作日誌</h2><div class="card" id="ol">載入中…</div>' : ''}`;
   loadCreditLog(null, document.getElementById('cl'));
+  if (!showOp) return;
   try {
     const d = await api('/op-log');
-    document.getElementById('ol').innerHTML = d.items.length ? `<table class="t"><tr><th>時間</th><th>誰</th><th>做了什麼</th><th>對象</th></tr>${d.items.map((r) => `
-      <tr><td>${dt(r.created_at)}</td><td>${esc(r.operator_name)}</td><td>${OP_NAME[r.action] || esc(r.action)}<div class="hint">${esc(r.detail)}</div></td><td>${esc(r.target_name || '')}</td></tr>`).join('')}</table>` : '還沒有紀錄';
+    document.getElementById('ol').innerHTML = d.items.length ? `<table class="t"><tr><th>時間</th><th>誰</th><th>做了什麼</th><th>對象</th></tr>${d.items.map((r) => { const t = opText(r); return `
+      <tr><td>${dt(r.created_at)}</td><td>${esc(r.operator_name)}</td><td>${OP_NAME[r.action] || esc(r.action)}${t ? `<div class="hint">${t}</div>` : ''}</td><td>${esc(r.target_name || '')}</td></tr>`; }).join('')}</table>` : '還沒有紀錄';
   } catch (e) { document.getElementById('ol').textContent = e.message; }
 }
 
