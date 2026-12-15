@@ -314,7 +314,7 @@ function bindShareholderFields(root) {
 
 async function refreshMe() { S.me = await api('/me'); const w = document.querySelector('.who'); if (w) { const a = S.me.account; w.querySelector('.muted').innerHTML = `手上 <span class="num">${fmt(a.balance)}</span> 點`; } }
 
-const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳' };
+const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳', rebate: '退水' };
 // 額度紀錄：只有上下線之間的轉入／轉出（下注、派彩看注單）；可切 全部／轉入／轉出
 async function loadCreditLog(id, el, dir = '') {
   if (!el.dataset.seg) {

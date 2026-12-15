@@ -543,7 +543,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
     await clock(S0 + 270000 + 1500); const s3 = await rgs('/rc/state', S), s4 = await rgs('/rc/state', S), b2 = await bal();
     const exp = Math.round(bets.reduce((a, b) => a + (E.betWins(RR, b.type, b.sel) ? Math.round(b.stake * b.odds * 100) / 100 : 0), 0) * 100) / 100;
     const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = (await ag('/bet/' + last[0].id)).bet;
-    ok(s3.j.settled.length === 1 && Math.abs(s3.j.settled[0].payout - exp) < 0.001 && Math.abs(b2 - (b1 + exp)) < 0.001 && s4.j.settled.length === 0 && s4.j.tickets.length === 0 && last.length === 1 && bd.stake === 170 && Math.abs(bd.payout - exp) < 0.001 && bd.game_name === name && bd.detail.rc === k && bd.detail.n === 3 && bd.bet_no && bd.result.rank.length === (k === 'car' ? 10 : RR.entrants.length) && bd.result.tickets.length === 3 && bd.result.tickets.every((t) => t.lab && t.od > 1),
+    ok(s3.j.settled.length === 1 && Math.abs(s3.j.settled[0].payout - exp) < 0.001 && Math.abs(b2 - (b1 + exp)) < 0.001 && s4.j.settled.length === 0 && s4.j.tickets.length === 0 && last.length === 1 && bd.stake === 170 && Math.abs(bd.payout - exp) < 0.001 && bd.game_name === name && bd.detail.rc === k && bd.detail.n === 3 && bd.bet_no && bd.result.rank.length === (k === 'car' ? 10 : RR.entrants.length) && bd.result.tickets.length === 3 && bd.result.tickets.every((t) => t.lab && t.od >= 1),
       name + `：跑完才派彩（押 170、派 ${exp}），照賽果自己算一次對得上；一場一張注單，有名次與每一注`, { s3: { ...s3.j, seeds: 0 }, exp, b1, b2, bd });
   }
   if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });

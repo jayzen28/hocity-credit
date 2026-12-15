@@ -25,6 +25,7 @@ export async function onRequest(ctx) {
   const method = request.method;
   maybeArchive(ctx); // 舊盤面封存：有流量時順便做，不影響這次請求
   maybeSweepBj(ctx); // 21 點打到一半沒回來的局：有流量時順便代為停牌結算
+  maybeRebate(ctx); // 每天中午 12 點後發放前一天的退水：有流量時順便做
   // 遊戲（dopeslot.net）呼叫的 RGS 接口：跨網域，用 token 驗身分，錯誤用 Stake 的錯誤碼
   if (path.startsWith('/rgs/')) return rgsHandle(ctx, url, path.slice(4), method);
   // 多人牌桌伺服器（room/）呼叫的錢包接口
@@ -850,6 +851,88 @@ async function purgeBatch(env) {
   }
   return { purged, logs, files, more };
 }
+// ---- 退水自動發放（Jay 2026-12-15：每天中午 12 點發放前一天的退水，之前的先補發）----
+// 發給下注的人：那一天每一注的下注額 × 下注當時自己的退水 %（注單上的 r 快照），加進手上額度，額度紀錄記一筆「退水」。
+// 上線的退水差照舊記在報表、線下結。rebate_pay 每個帳號每天一筆（主鍵擋重發）；kv rebate_upto＝哪一天以前都發完了。
+// Pages 沒有排程：中午 12 點後第一個進來的請求觸發（每台機器一分鐘最多問一次）。
+const tpeDay = (sec) => new Date((sec + TZ) * 1000).toISOString().slice(0, 10);
+const dayStart = (d) => Date.parse(d + 'T00:00:00Z') / 1000 - TZ;
+const nextDay = (d) => tpeDay(dayStart(d) + 86400 + 3600);
+// 現在可以發到哪一天：中午 12 點（台北）以後＝昨天，之前＝前天
+const rebateDue = (t) => tpeDay(t - 86400 - 12 * 3600);
+async function rebateDay(env, day, t) {
+  const db = env.DB, s0 = dayStart(day), s1 = s0 + 86400;
+  const rows = (await db.prepare(`SELECT account_id, SUM(stake) stake,
+      ROUND(SUM(stake * (CASE level WHEN 3 THEN r3 WHEN 4 THEN r4 WHEN 5 THEN r5 ELSE 0 END)) / 100.0, 2) amt
+    FROM bets WHERE created_at >= ? AND created_at < ? GROUP BY account_id`).bind(s0, s1).all()).results || [];
+  const done = new Set(((await db.prepare('SELECT account_id FROM rebate_pay WHERE day = ?').bind(day).all()).results || []).map((r) => r.account_id));
+  let n = 0, total = 0;
+  for (const r of rows) {
+    if (!(r.amt > 0) || done.has(r.account_id)) continue;
+    const memo = `${day} 退水（下注 ${Math.round(r.stake * 100) / 100}）`;
+    try {
+      // 同一筆交易：先記 rebate_pay（同一天同一人第二次會撞主鍵，整筆不成立），再加額度、寫額度紀錄
+      await db.batch([
+        db.prepare('INSERT INTO rebate_pay (day, account_id, stake, amount, created_at) VALUES (?,?,?,?,?)').bind(day, r.account_id, r.stake, r.amt, t),
+        db.prepare('UPDATE accounts SET balance = ROUND(balance + ?, 2) WHERE id = ?').bind(r.amt, r.account_id),
+        db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, memo, created_at) SELECT id, 'rebate', ?, balance, ?, ? FROM accounts WHERE id = ?`).bind(r.amt, memo, t, r.account_id),
+      ]);
+      n++; total += r.amt;
+    } catch (e) { if (!/UNIQUE|constraint/i.test(String(e && e.message))) throw e; }
+  }
+  return { day, paid: n, total: Math.round(total * 100) / 100 };
+}
+// 把還沒發的日子一天一天發完（最多 maxDays 天）；回每一天的結果
+async function rebateRun(env, t = now(), maxDays = 120) {
+  const db = env.DB, due = rebateDue(t);
+  const st = await db.prepare("SELECT v FROM kv WHERE k = 'rebate_upto'").first();
+  let day;
+  if (st && st.v) day = nextDay(st.v);
+  else { const f = await db.prepare('SELECT MIN(created_at) m FROM bets').first(); if (!f || f.m == null) return { due, days: [] }; day = tpeDay(f.m); }
+  const days = [];
+  for (let i = 0; i < maxDays && day <= due; i++) {
+    days.push(await rebateDay(env, day, t));
+    await kvSet(db, 'rebate_upto', day).run();
+    day = nextDay(day);
+  }
+  return { due, days, more: day <= due };
+}
+let REBATE_CHECK = 0;
+function maybeRebate(ctx) {
+  const env = ctx.env;
+  if (!env || !env.DB || !ctx.waitUntil) return;
+  const ms = Date.now();
+  if (ms - REBATE_CHECK < 60000) return;
+  REBATE_CHECK = ms;
+  ctx.waitUntil((async () => {
+    try {
+      const t = now(), due = rebateDue(t);
+      const st = await env.DB.prepare("SELECT v FROM kv WHERE k = 'rebate_upto'").first();
+      if (st && st.v >= due) return; // 該發的都發了
+      // 搶「輪到我做」：同一時間只會有一個請求在發，5 分鐘內沒做完別人可以接手
+      const r = await env.DB.prepare("INSERT INTO kv (k, v) VALUES ('rebate_lock', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(kv.v AS INTEGER) <= ?").bind(String(t + 300), t).run();
+      if (!(r.meta && r.meta.changes)) return;
+      await rebateRun(env, t);
+      await kvSet(env.DB, 'rebate_lock', '0').run();
+    } catch (e) { console.error('rebate', e); }
+  })());
+}
+// 大股東：手動發放（平常不用按）＋看每天發了多少。本機測試（RC_TEST=1）可以帶 now 模擬時間
+route('POST', '/rebate/run', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以執行', 403, 'forbidden');
+  const b = await readJson(ctx.request).catch(() => ({}));
+  const t = ctx.env.RC_TEST && Number(b.now) > 0 ? Math.floor(Number(b.now)) : now();
+  return json({ ok: true, ...(await rebateRun(ctx.env, t)) });
+});
+route('GET', '/rebate/days', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以查看', 403, 'forbidden');
+  const rows = (await ctx.db.prepare('SELECT day, COUNT(*) n, ROUND(SUM(stake), 2) stake, ROUND(SUM(amount), 2) amount, MAX(created_at) paid_at FROM rebate_pay GROUP BY day ORDER BY day DESC LIMIT 100').all()).results;
+  const st = await ctx.db.prepare("SELECT v FROM kv WHERE k = 'rebate_upto'").first();
+  return json({ ok: true, upto: st ? st.v : null, items: rows });
+});
+
 let ARCH_CHECK = 0;
 function maybeArchive(ctx) {
   const env = ctx.env;
