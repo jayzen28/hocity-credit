@@ -53,7 +53,7 @@ const ROUTES = [];
 const route = (method, pattern, fn) => ROUTES.push({ method, re: new RegExp('^' + pattern + '$'), fn });
 
 // ============ 共用 ============
-const ACC_COLS = 'id, parent_id, level, path, username, nickname, status, balance, share_pct, unit_value, code, currency, ip_lock, ip_countries, note, must_change_pw, created_at, last_login_at';
+const ACC_COLS = 'id, parent_id, level, path, username, nickname, status, balance, share_pct, unit_value, code, currency, ip_lock, ip_countries, note, must_change_pw, created_at, last_login_at, rebate_debt';
 
 async function getAccount(db, id) {
   return db.prepare(`SELECT ${ACC_COLS} FROM accounts WHERE id = ?`).bind(id).first();
@@ -194,7 +194,7 @@ function publicAccount(a) {
     username: a.username, nickname: a.nickname, status: a.status, status_name: STATUS[a.status],
     balance: a.balance, share_pct: a.share_pct, unit_value: a.unit_value, code: a.code, currency: a.currency, note: a.note,
     can_bet: canBet(a.level), can_have_children: canHaveChildren(a.level), has_share: hasShare(a.level),
-    created_at: a.created_at, last_login_at: a.last_login_at,
+    created_at: a.created_at, last_login_at: a.last_login_at, rebate_debt: a.rebate_debt || 0,
   };
 }
 
@@ -295,8 +295,8 @@ function checkPassword(p) {
 // 首頁可以用推薦帳號自己註冊：代理推薦的變會員、會員推薦的變好友（好友不能推薦）。
 // 新帳號狀態是「待審核」，推薦人或任何上線按通過才能登入；額度一律 0，上線撥了才能玩。帳號自動加上這條線的代號開頭。
 const canRefer = (level) => level === LV.AGENT || level === LV.MEMBER;
-const REG_MAX_PER_IP = 3;      // 同一個 IP 一小時內最多註冊幾個
-const REG_MAX_PENDING = 20;    // 一個推薦人底下最多幾個待審核
+const REG_MAX_PER_IP = 10;     // 同一個 IP 一小時內最多註冊幾個（Jay 12/15）
+const REG_MAX_PENDING = 10;    // 一個推薦人底下最多幾個待審核（Jay 12/15）
 async function guardHit(db, key, max, msg) {
   const row = await db.prepare('SELECT count, until FROM login_fail WHERE key = ?').bind(key).first();
   if (row && row.count >= max && row.until > now()) throw new HttpError(msg, 429, 'too_many');
@@ -960,8 +960,10 @@ async function purgeBatch(env) {
 }
 // ---- 退水自動發放（Jay 2026-12-15：每天中午 12 點發放前一天的退水，之前的先補發）----
 // 下注的人：那一天每一注的下注額 × 下注當時自己的退水 %（注單上的 r 快照）。
-// 各層上線（Jay 12/15 定）：自己的退水 % − 直屬下線（往下注的人那條線）的退水 %，一樣照注單快照。整條線加起來＝股東的退水 %。
-// 加進手上額度，額度紀錄記一筆「退水」。rebate_pay 每個帳號每天一筆（主鍵擋重發）；kv rebate_upto＝哪一天以前都發完了。
+// 總代以下各層上線：自己的退水 % − 直屬下線（往下注的人那條線）的退水 %，一樣照注單快照。
+// 錢由股東出（Jay 12/15）：發多少就從那條線的股東手上扣多少，股東自己不拿退水、大股東不出。
+// 股東點數不夠：照樣全發，扣到 0，不夠的記在 accounts.rebate_debt；之後每天發退水前，股東手上有點數就先補扣。
+// 額度紀錄：收到的人一筆「退水」，股東一筆「發退水」。rebate_pay 每個帳號每天一筆（主鍵擋重發）；kv rebate_upto＝哪一天以前都發完了。
 // Pages 沒有排程：中午 12 點後第一個進來的請求觸發（每台機器一分鐘最多問一次）。
 const tpeDay = (sec) => new Date((sec + TZ) * 1000).toISOString().slice(0, 10);
 const dayStart = (d) => Date.parse(d + 'T00:00:00Z') / 1000 - TZ;
@@ -970,29 +972,58 @@ const nextDay = (d) => tpeDay(dayStart(d) + 86400 + 3600);
 const rebateDue = (t) => tpeDay(t - 86400 - 12 * 3600);
 async function rebateDay(env, day, t) {
   const db = env.DB, s0 = dayStart(day), s1 = s0 + 86400;
-  // 每一注拆成：下注的人自己那份＋往上每一層的退水差（只有比下注的人高的層才有）
-  const parts = ["SELECT account_id rid, stake own, 0 line, stake * (CASE level WHEN 3 THEN r3 WHEN 4 THEN r4 WHEN 5 THEN r5 ELSE 0 END) x FROM bets WHERE created_at >= ?1 AND created_at < ?2"];
-  for (let k = 1; k <= 4; k++) parts.push(`SELECT a${k}, 0, stake, stake * MAX(r${k} - r${k + 1}, 0) FROM bets WHERE created_at >= ?1 AND created_at < ?2 AND level > ${k} AND a${k} IS NOT NULL`);
-  const rows = (await db.prepare(`SELECT rid AS account_id, SUM(own) own, SUM(line) line, ROUND(SUM(x) / 100.0, 2) amt
-    FROM (${parts.join(' UNION ALL ')}) GROUP BY rid`).bind(s0, s1).all()).results || [];
+  // 每一注拆成：下注的人自己那份＋往上總代、代理、會員各層的退水差；每一份都記是哪個股東（a1）出
+  const parts = ["SELECT a1 sh, account_id rid, stake own, 0 line, stake * (CASE level WHEN 3 THEN r3 WHEN 4 THEN r4 WHEN 5 THEN r5 ELSE 0 END) x FROM bets WHERE created_at >= ?1 AND created_at < ?2"];
+  for (let k = 2; k <= 4; k++) parts.push(`SELECT a1, a${k}, 0, stake, stake * MAX(r${k} - r${k + 1}, 0) FROM bets WHERE created_at >= ?1 AND created_at < ?2 AND level > ${k} AND a${k} IS NOT NULL`);
+  const rows = (await db.prepare(`SELECT sh, rid AS account_id, SUM(own) own, SUM(line) line, ROUND(SUM(x) / 100.0, 2) amt
+    FROM (${parts.join(' UNION ALL ')}) GROUP BY sh, rid`).bind(s0, s1).all()).results || [];
   const done = new Set(((await db.prepare('SELECT account_id FROM rebate_pay WHERE day = ?').bind(day).all()).results || []).map((r) => r.account_id));
-  let n = 0, total = 0;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const bySh = new Map();
   for (const r of rows) {
-    if (!(r.amt > 0) || done.has(r.account_id)) continue;
-    const r2 = (v) => Math.round(v * 100) / 100;
-    const memo = `${day} 退水（${[r.own > 0 ? `自己下注 ${r2(r.own)}` : '', r.line > 0 ? `下線下注 ${r2(r.line)}` : ''].filter(Boolean).join('、')}）`;
-    r.stake = r2(r.own + r.line);
-    try {
-      // 同一筆交易：先記 rebate_pay（同一天同一人第二次會撞主鍵，整筆不成立），再加額度、寫額度紀錄
-      await db.batch([
-        db.prepare('INSERT INTO rebate_pay (day, account_id, stake, amount, created_at) VALUES (?,?,?,?,?)').bind(day, r.account_id, r.stake, r.amt, t),
-        db.prepare('UPDATE accounts SET balance = ROUND(balance + ?, 2) WHERE id = ?').bind(r.amt, r.account_id),
-        db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, memo, created_at) SELECT id, 'rebate', ?, balance, ?, ? FROM accounts WHERE id = ?`).bind(r.amt, memo, t, r.account_id),
-      ]);
-      n++; total += r.amt;
-    } catch (e) { if (!/UNIQUE|constraint/i.test(String(e && e.message))) throw e; }
+    if (!(r.amt > 0) || done.has(r.account_id) || r.sh == null) continue;
+    if (!bySh.has(r.sh)) bySh.set(r.sh, []);
+    bySh.get(r.sh).push(r);
   }
-  return { day, paid: n, total: Math.round(total * 100) / 100 };
+  let n = 0, total = 0;
+  for (const [sh, list] of bySh) {
+    // 一批最多 60 人：收到的人＋股東扣款在同一筆交易（有人已經發過會撞主鍵，整批不成立）
+    for (let i = 0; i < list.length; i += 60) {
+      const part = list.slice(i, i + 60);
+      const sum = r2(part.reduce((a, r) => a + r.amt, 0));
+      const stmts = [];
+      for (const r of part) {
+        const memo = `${day} 退水（${[r.own > 0 ? `自己下注 ${r2(r.own)}` : '', r.line > 0 ? `下線下注 ${r2(r.line)}` : ''].filter(Boolean).join('、')}）`;
+        stmts.push(
+          db.prepare('INSERT INTO rebate_pay (day, account_id, stake, amount, created_at) VALUES (?,?,?,?,?)').bind(day, r.account_id, r2(r.own + r.line), r.amt, t),
+          db.prepare('UPDATE accounts SET balance = ROUND(balance + ?, 2) WHERE id = ?').bind(r.amt, r.account_id),
+          db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, memo, created_at) SELECT id, 'rebate', ?, balance, ?, ? FROM accounts WHERE id = ?`).bind(r.amt, memo, t, r.account_id),
+        );
+      }
+      const memo = `${day} 發退水給線下 ${part.length} 個帳號，共 ${sum}`;
+      stmts.push(
+        db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, memo, created_at)
+          SELECT id, 'rebate_out', -MIN(balance, ?1), ROUND(MAX(balance - ?1, 0), 2), ?2 || CASE WHEN balance < ?1 THEN printf('；點數不夠，欠 %.2f', ?1 - balance) ELSE '' END, ?3 FROM accounts WHERE id = ?4`).bind(sum, memo, t, sh),
+        db.prepare('UPDATE accounts SET rebate_debt = ROUND(rebate_debt + MAX(?1 - balance, 0), 2), balance = ROUND(MAX(balance - ?1, 0), 2) WHERE id = ?2').bind(sum, sh),
+      );
+      try { await db.batch(stmts); n += part.length; total += sum; }
+      catch (e) { if (!/UNIQUE|constraint/i.test(String(e && e.message))) throw e; }
+    }
+  }
+  return { day, paid: n, total: r2(total) };
+}
+// 股東之前欠的退水：手上有點數就先補扣
+async function rebateRepay(env, t) {
+  const db = env.DB;
+  const rows = (await db.prepare('SELECT id, balance, rebate_debt FROM accounts WHERE rebate_debt > 0 AND balance > 0').all()).results || [];
+  for (const a of rows) {
+    await db.batch([
+      db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, memo, created_at)
+        SELECT id, 'rebate_out', -MIN(balance, rebate_debt), ROUND(balance - MIN(balance, rebate_debt), 2), '補扣之前欠的退水' || CASE WHEN rebate_debt > balance THEN printf('（還欠 %.2f）', rebate_debt - balance) ELSE '' END, ? FROM accounts WHERE id = ? AND rebate_debt > 0 AND balance > 0`).bind(t, a.id),
+      db.prepare('UPDATE accounts SET balance = ROUND(balance - MIN(balance, rebate_debt), 2), rebate_debt = ROUND(rebate_debt - MIN(balance, rebate_debt), 2) WHERE id = ? AND rebate_debt > 0 AND balance > 0').bind(a.id),
+    ]);
+  }
+  return rows.length;
 }
 // 把還沒發的日子一天一天發完（最多 maxDays 天）；回每一天的結果
 async function rebateRun(env, t = now(), maxDays = 120) {
@@ -1002,6 +1033,7 @@ async function rebateRun(env, t = now(), maxDays = 120) {
   if (st && st.v) day = nextDay(st.v);
   else { const f = await db.prepare('SELECT MIN(created_at) m FROM bets').first(); if (!f || f.m == null) return { due, days: [] }; day = tpeDay(f.m); }
   const days = [];
+  if (day <= due) await rebateRepay(env, t);
   for (let i = 0; i < maxDays && day <= due; i++) {
     days.push(await rebateDay(env, day, t));
     await kvSet(db, 'rebate_upto', day).run();
@@ -1129,6 +1161,15 @@ route('GET', '/report', async (ctx) => {
       SUM(b.stake * (CASE WHEN ${childCol} IS NULL THEN ${selfRate} ELSE ${childRate} END)) / 100.0 rebate,
       SUM(COALESCE(b.house, b.stake - b.payout) * ${cut}) / 100.0 my_share
     FROM bets b WHERE ${c.sql} AND b.created_at >= ? AND b.created_at < ? GROUP BY ${childCol}`).bind(...c.args, start, end).all()).results;
+  // 實際發的退水（Jay 12/15）：rebate_pay 的 day 是下注那天；每一列＝那個下線整條線（含他自己）收到的，自己那列＝自己收到的
+  const paidRows = (await ctx.db.prepare(`SELECT a.path, SUM(rp.amount) amt FROM rebate_pay rp JOIN accounts a ON a.id = rp.account_id
+    WHERE rp.day >= ? AND rp.day <= ? AND a.path LIKE ? GROUP BY a.id`).bind(from, to, p.path + '%').all()).results || [];
+  const paid = new Map();
+  for (const r of paidRows) {
+    const rest = r.path.slice(p.path.length).split('/').filter(Boolean);
+    const key = rest.length ? Number(rest[0]) : null; // null＝自己
+    paid.set(key, (paid.get(key) || 0) + r.amt);
+  }
   const ids = rows.map((r) => r.child_id).filter((x) => x != null);
   // 直屬下線很多時要分批查（D1 一句最多帶 100 個參數）
   const names = {};
@@ -1140,10 +1181,14 @@ route('GET', '/report', async (ctx) => {
       level: a ? a.level : null, level_name: a ? LEVELS[a.level] : '', can_have_children: a ? canHaveChildren(a.level) : false,
       n: r.n, stake: r.stake, payout: r.payout, win_loss: r.payout - r.stake,
       rebate: Math.round(r.rebate * 100) / 100, my_share: Math.round(r.my_share * 100) / 100,
+      paid: Math.round((paid.get(r.child_id == null ? null : r.child_id) || 0) * 100) / 100,
     };
   }).sort((x, y) => (x.self ? -1 : y.self ? 1 : y.stake - x.stake));
-  const total = items.reduce((t, x) => ({ n: t.n + x.n, stake: t.stake + x.stake, payout: t.payout + x.payout, win_loss: t.win_loss + x.win_loss, rebate: t.rebate + x.rebate, my_share: t.my_share + x.my_share }), { n: 0, stake: 0, payout: 0, win_loss: 0, rebate: 0, my_share: 0 });
-  total.rebate = Math.round(total.rebate * 100) / 100; total.my_share = Math.round(total.my_share * 100) / 100;
+  const total = items.reduce((t, x) => ({ n: t.n + x.n, stake: t.stake + x.stake, payout: t.payout + x.payout, win_loss: t.win_loss + x.win_loss, rebate: t.rebate + x.rebate, my_share: t.my_share + x.my_share, paid: t.paid + x.paid }), { n: 0, stake: 0, payout: 0, win_loss: 0, rebate: 0, my_share: 0, paid: 0 });
+  total.rebate = Math.round(total.rebate * 100) / 100; total.my_share = Math.round(total.my_share * 100) / 100; total.paid = Math.round([...paid.values()].reduce((x, y) => x + y, 0) * 100) / 100; // 含自己收到的（總代自己不下注也有退水差）
+  // 退水誰出：股東出整條線的（自己不拿）；大股東看全部＝所有股東發出的。欠的：股東自己的，大股東看全部股東加總
+  const debt = v === 0 ? (await ctx.db.prepare('SELECT COALESCE(SUM(rebate_debt), 0) d FROM accounts WHERE level = 1').first()).d : v === 1 ? (p.rebate_debt || 0) : 0;
+  const rebateInfo = { self: Math.round((paid.get(null) || 0) * 100) / 100, paid_out: v <= 1 ? total.paid : null, debt: Math.round(debt * 100) / 100, pending_from: rebateDue(now()) < to ? nextDay(rebateDue(now())) : null };
   // 麵包屑：從我到 p
   const crumbs = [];
   for (const pid of pathIds(p)) {
@@ -1151,7 +1196,7 @@ route('GET', '/report', async (ctx) => {
     const a = pid === p.id ? p : await getAccount(ctx.db, pid);
     crumbs.push({ id: a.id, username: a.username, level_name: LEVELS[a.level] });
   }
-  return json({ ok: true, account: publicAccount(p), from, to, min_date, view_days, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
+  return json({ ok: true, account: publicAccount(p), from, to, min_date, view_days, items, total, crumbs, rebate: rebateInfo, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
 });
 
 // ============ 開遊戲／RGS 接口 ============

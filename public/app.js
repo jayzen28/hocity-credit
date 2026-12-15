@@ -222,6 +222,7 @@ function summaryCard() {
     ${a.has_share ? `<div class="stat"><div class="k">占成</div><div class="v num">${a.share_pct}%</div></div>` : ''}
     ${line && line.currency ? `<div class="stat"><div class="k">幣別／幣值</div><div class="v num" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} ${esc(line.currency_name || '')}</div></div>` : ''}
   </div>
+  ${a.rebate_debt > 0 ? `<div class="card" style="border-color:var(--red2)">發退水時點數不夠，目前欠 <b class="num">${fmt(a.rebate_debt)}</b> 點。手上有點數後，每天中午發退水時會先補扣。</div>` : ''}
   ${m.pending ? `<div class="card pend-note"><span>有 <b>${m.pending}</b> 個推薦註冊等你審核</span><button class="btn sm" data-pending>去審核</button></div>` : ''}
   ${m.eff_status !== 'active' ? `<div class="card" style="border-color:var(--warn)">帳號目前「${m.eff_status === 'nobet' ? '停押' : esc(m.eff_status)}」，不能下注或開新帳號。</div>` : ''}`;
 }
@@ -263,7 +264,7 @@ function itemHtml(it) {
   return `<div class="item">
     <div class="main">
       <div class="name">${esc(it.username)}${it.nickname ? ` <span class="muted">(${esc(it.nickname)})</span>` : ''}<span class="badge">${esc(it.level_name)}</span><span class="badge ${it.status}">${esc(it.status_name)}</span></div>
-      <div class="sub num">額度 ${fmt(it.balance)}${it.can_have_children ? ` · 線下額度 ${fmt(it.team_balance)} · 下線 ${it.children}` : ''}${it.has_share ? ` · 占成 ${it.share_pct}%` : ''}${it.code ? ` · 代號 ${esc(it.code)}` : ''}</div>
+      <div class="sub num">額度 ${fmt(it.balance)}${it.can_have_children ? ` · 線下額度 ${fmt(it.team_balance)} · 下線 ${it.children}` : ''}${it.has_share ? ` · 占成 ${it.share_pct}%` : ''}${it.code ? ` · 代號 ${esc(it.code)}` : ''}${it.rebate_debt > 0 ? ` · <span style="color:var(--red2)">欠退水 ${fmt(it.rebate_debt)}</span>` : ''}</div>
     </div>
     <div class="acts">
       ${it.can_have_children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
@@ -277,7 +278,7 @@ function tableHtml(items) {
       <td><b>${esc(it.username)}</b>${it.nickname ? `<div class="hint">${esc(it.nickname)}</div>` : ''}</td>
       <td>${esc(it.level_name)}${it.code ? ` <span class="badge">${esc(it.code)}</span>` : ''}</td>
       <td><span class="badge ${it.status}" style="margin:0">${esc(it.status_name)}</span></td>
-      <td class="r num">${fmt(it.balance)}</td>
+      <td class="r num">${fmt(it.balance)}${it.rebate_debt > 0 ? `<div class="hint" style="color:var(--red2)">欠退水 ${fmt(it.rebate_debt)}</div>` : ''}</td>
       <td class="r num">${it.can_have_children ? fmt(it.team_balance) : '—'}</td>
       <td class="r num">${it.has_share ? it.share_pct + '%' : '—'}</td>
       <td class="r num">${it.can_have_children ? it.children : '—'}</td>
@@ -389,7 +390,7 @@ function bindShareholderFields(root) {
 
 async function refreshMe() { S.me = await api('/me'); const w = document.querySelector('.who'); if (w) { const a = S.me.account; w.querySelector('.muted').innerHTML = `手上 <span class="num">${fmt(a.balance)}</span> 點`; } }
 
-const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳', rebate: '退水' };
+const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳', rebate: '退水', rebate_out: '發退水' };
 // 額度紀錄：只有上下線之間的轉入／轉出（下注、派彩看注單）；可切 全部／轉入／轉出
 async function loadCreditLog(id, el, dir = '') {
   if (!el.dataset.seg) {
@@ -596,25 +597,25 @@ async function loadReport(rv) {
   const R = S.rep;
   const d = await api(`/report?parent=${R.parent || ''}&from=${R.from}&to=${R.to}`);
   const showShare = !!d.share_label;
-  const t = d.total;
+  const t = d.total, rb = d.rebate || {};
   rv.innerHTML = `
     <div class="crumbs">${d.crumbs.map((c, i) => i === d.crumbs.length - 1 ? `<b>${esc(c.username)}</b>（${esc(c.level_name)}）` : `<a href="#" data-rp="${c.id}">${esc(c.username)}</a>（${esc(c.level_name)}） › `).join('')}</div>
     <div class="card stats">
       <div class="stat"><div class="k">下注額</div><div class="v num">${fmt(t.stake)}</div><div class="hint">${fmt(t.n)} 筆</div></div>
       <div class="stat"><div class="k">會員輸贏</div><div class="v">${sgn(t.win_loss)}</div><div class="hint">正數＝玩家贏</div></div>
-      <div class="stat"><div class="k">線下退水</div><div class="v num">${fmt(t.rebate)}</div></div>
+      <div class="stat"><div class="k">${rb.paid_out != null ? (d.account.level === 0 ? '股東發出的退水' : `${esc(d.account.username)} 發出的退水`) : '整條線收到的退水'}</div><div class="v num">${fmt(t.paid)}</div><div class="hint">${rb.debt > 0 ? `<span style="color:var(--red2)">點數不夠，欠 ${fmt(rb.debt)}</span>` : rb.paid_out == null && rb.self > 0 ? `${esc(d.account.username)} 自己收到 ${fmt(rb.self)}` : '已經發的'}</div></div>
       ${showShare ? `<div class="stat"><div class="k">${esc(d.share_label)}</div><div class="v">${sgn(t.my_share)}</div><div class="hint">正數＝${esc(d.account.username)} 賺</div></div>` : ''}
     </div>
     <div class="card">${!d.items.length ? '<div class="center muted">這段期間沒有下注</div>' : !isDesk() ? d.items.map((x) => `
       <div class="item"><div class="main"><div class="name">${esc(x.username)} <span class="badge">${x.self ? '自己下注' : esc(x.level_name)}</span></div>
         <div class="sub num">${fmt(x.n)} 筆 · 下注 ${fmt(x.stake)} · 派彩 ${fmt(x.payout)}</div>
-        <div class="sub">會員輸贏 ${sgn(x.win_loss)} · 退水 ${fmt(x.rebate)}${showShare ? ` · 占成 ${sgn(x.my_share)}` : ''}</div></div>
-        <div class="acts">${!x.self && x.can_have_children ? `<button class="btn ghost sm" data-rp="${x.id}">下線 ›</button>` : ''}<button class="btn ghost sm" data-rb="${x.id}" data-self="${x.self ? 1 : ''}">注單</button></div></div>`).join('') : `<table class="t"><tr><th>帳號</th><th>層級</th><th class="r">筆數</th><th class="r">下注額</th><th class="r">派彩</th><th class="r">會員輸贏</th><th class="r">退水</th>${showShare ? `<th class="r">${esc(d.account.username)} 占成</th>` : ''}<th></th></tr>
+        <div class="sub">會員輸贏 ${sgn(x.win_loss)} · 已發退水 ${fmt(x.paid)}${showShare ? ` · 占成 ${sgn(x.my_share)}` : ''}</div></div>
+        <div class="acts">${!x.self && x.can_have_children ? `<button class="btn ghost sm" data-rp="${x.id}">下線 ›</button>` : ''}<button class="btn ghost sm" data-rb="${x.id}" data-self="${x.self ? 1 : ''}">注單</button></div></div>`).join('') : `<table class="t"><tr><th>帳號</th><th>層級</th><th class="r">筆數</th><th class="r">下注額</th><th class="r">派彩</th><th class="r">會員輸贏</th><th class="r">已發退水</th>${showShare ? `<th class="r">${esc(d.account.username)} 占成</th>` : ''}<th></th></tr>
       ${d.items.map((x) => `<tr><td><b>${esc(x.username)}</b>${x.self ? ' <span class="badge">自己下注</span>' : ''}</td><td>${esc(x.level_name)}</td>
-        <td class="r num">${fmt(x.n)}</td><td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r">${sgn(x.win_loss)}</td><td class="r num">${fmt(x.rebate)}</td>${showShare ? `<td class="r">${sgn(x.my_share)}</td>` : ''}
+        <td class="r num">${fmt(x.n)}</td><td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r">${sgn(x.win_loss)}</td><td class="r num">${fmt(x.paid)}</td>${showShare ? `<td class="r">${sgn(x.my_share)}</td>` : ''}
         <td class="acts">${!x.self && x.can_have_children ? `<button class="btn ghost sm" data-rp="${x.id}">下線 ›</button>` : ''}<button class="btn ghost sm" data-rb="${x.id}" data-self="${x.self ? 1 : ''}">注單</button></td></tr>`).join('')}
-      <tr class="tot"><td>合計</td><td></td><td class="r num">${fmt(t.n)}</td><td class="r num">${fmt(t.stake)}</td><td class="r num">${fmt(t.payout)}</td><td class="r">${sgn(t.win_loss)}</td><td class="r num">${fmt(t.rebate)}</td>${showShare ? `<td class="r">${sgn(t.my_share)}</td>` : ''}<td></td></tr></table>`}</div>
-    <div class="hint">會員輸贏：玩家角度，正數是玩家贏。退水：這條線玩家這段期間依各自退水 % 算出的金額。${showShare ? `占成：${esc(d.account.username)} 依下注當時的占成實拿的輸贏，正數是賺。` : ''}</div>`;
+      <tr class="tot"><td>合計</td><td></td><td class="r num">${fmt(t.n)}</td><td class="r num">${fmt(t.stake)}</td><td class="r num">${fmt(t.payout)}</td><td class="r">${sgn(t.win_loss)}</td><td class="r num">${fmt(t.paid)}</td>${showShare ? `<td class="r">${sgn(t.my_share)}</td>` : ''}<td></td></tr></table>`}</div>
+    <div class="hint">會員輸贏：玩家角度，正數是玩家贏。已發退水：每天中午發前一天的，這一列是那個帳號整條線（含他自己）收到的${d.items.some((x) => x.self) ? `；「自己下注」那列是 ${esc(d.account.username)} 自己收到的` : ''}。錢由股東出。${rb.pending_from ? `${esc(rb.pending_from)} 以後的還沒發。` : ''}${showShare ? `占成：${esc(d.account.username)} 依下注當時的占成實拿的輸贏，正數是賺。` : ''}</div>`;
   rv.querySelectorAll('[data-rp]').forEach((b) => b.onclick = (e) => { e.preventDefault(); S.rep.parent = Number(b.dataset.rp) === S.me.account.id ? null : Number(b.dataset.rp); viewRep(); });
   rv.querySelectorAll('[data-rb]').forEach((b) => b.onclick = () => {
     const self = b.dataset.self;

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   must_change_pw INTEGER NOT NULL DEFAULT 1,
   status      TEXT    NOT NULL DEFAULT 'active',    -- active 正常 | nobet 停押 | frozen 凍結 | disabled 停用
   balance     INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), -- 手上的額度（還沒分給下線、還沒輸掉的）
+  rebate_debt REAL    NOT NULL DEFAULT 0,           -- 股東發退水點數不夠時欠的（migrations/0016；新建的庫不用再套 0016）
   share_pct   REAL    NOT NULL DEFAULT 0 CHECK (share_pct BETWEEN 0 AND 100), -- 累計占成（上線設）
   unit_value  REAL,                                 -- 幣值：只設在股東上，下線沿用
   code        TEXT    UNIQUE COLLATE NOCASE,        -- 股東代號（2 碼英數），線下帳號一律以此開頭
@@ -178,3 +179,4 @@ CREATE TABLE IF NOT EXISTS rebate_pay (
   created_at INTEGER NOT NULL,          -- 發放時間
   PRIMARY KEY (day, account_id)
 );
+
