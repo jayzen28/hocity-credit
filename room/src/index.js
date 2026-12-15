@@ -426,6 +426,9 @@ export class Table extends DurableObject {
     h.idx += 1;
     if (h.idx >= h.order.length) { h.idx = 0; h.lap += 1; }
     if (h.lap > G.maxLaps) return this.endHand();
+    // 無限圈：這一手剩下的人全是斷線／要離桌的真人（沒人能射）就不再繞，剩下的底池平均退回，免得整桌卡住、新進來的人一直等
+    const live = h.order.some((sid) => { const x = s.seats.find((y) => y.sid === sid); return x && (x.ai || (!x.away && !x.leaving)); });
+    if (!live) return this.endHand();
     // 先停一下讓大家押旁注（這時還沒發牌），時間到才發門柱（dealTurn）
     h.cur = { sid: h.order[h.idx], posts: null };
     s.phase = 'side'; s.phaseEnd = now + G.sideMs;
@@ -512,7 +515,7 @@ export class Table extends DurableObject {
     for (const [sid, bets] of Object.entries(h.sideNext || {})) { const back = Object.values(bets).reduce((a, b) => a + b, 0), seat = s.seats.find((x) => x.sid === sid); if (seat && back) seat.chips = r2(seat.chips + back / 100); }
     h.sideNext = {};
     const refund = h.pot;
-    if (refund > 0) { // 繞 5 圈還沒射光：剩下的底池平均退回這一局的每個人（除不盡的 1 分給先射的人）
+    if (refund > 0) { // 繞到保險圈數或剩下的人都斷線：剩下的底池平均退回這一局的每個人（除不盡的 1 分給先射的人）
       const n = h.order.length, each = Math.floor(refund / n), rem = refund - each * n;
       h.order.forEach((sid, i) => { const share = each + (i < rem ? 1 : 0); h.parts[sid].out += share; h.parts[sid].refund = share;
         const seat = s.seats.find((x) => x.sid === sid); if (seat) seat.chips = r2(seat.chips + share / 100); });
