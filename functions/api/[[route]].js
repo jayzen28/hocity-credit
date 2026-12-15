@@ -1161,6 +1161,15 @@ route('GET', '/report', async (ctx) => {
       SUM(b.stake * (CASE WHEN ${childCol} IS NULL THEN ${selfRate} ELSE ${childRate} END)) / 100.0 rebate,
       SUM(COALESCE(b.house, b.stake - b.payout) * ${cut}) / 100.0 my_share
     FROM bets b WHERE ${c.sql} AND b.created_at >= ? AND b.created_at < ? GROUP BY ${childCol}`).bind(...c.args, start, end).all()).results;
+  // 實際發的退水（Jay 12/15）：rebate_pay 的 day 是下注那天；每一列＝那個下線整條線（含他自己）收到的，自己那列＝自己收到的
+  const paidRows = (await ctx.db.prepare(`SELECT a.path, SUM(rp.amount) amt FROM rebate_pay rp JOIN accounts a ON a.id = rp.account_id
+    WHERE rp.day >= ? AND rp.day <= ? AND a.path LIKE ? GROUP BY a.id`).bind(from, to, p.path + '%').all()).results || [];
+  const paid = new Map();
+  for (const r of paidRows) {
+    const rest = r.path.slice(p.path.length).split('/').filter(Boolean);
+    const key = rest.length ? Number(rest[0]) : null; // null＝自己
+    paid.set(key, (paid.get(key) || 0) + r.amt);
+  }
   const ids = rows.map((r) => r.child_id).filter((x) => x != null);
   // 直屬下線很多時要分批查（D1 一句最多帶 100 個參數）
   const names = {};
@@ -1172,10 +1181,14 @@ route('GET', '/report', async (ctx) => {
       level: a ? a.level : null, level_name: a ? LEVELS[a.level] : '', can_have_children: a ? canHaveChildren(a.level) : false,
       n: r.n, stake: r.stake, payout: r.payout, win_loss: r.payout - r.stake,
       rebate: Math.round(r.rebate * 100) / 100, my_share: Math.round(r.my_share * 100) / 100,
+      paid: Math.round((paid.get(r.child_id == null ? null : r.child_id) || 0) * 100) / 100,
     };
   }).sort((x, y) => (x.self ? -1 : y.self ? 1 : y.stake - x.stake));
-  const total = items.reduce((t, x) => ({ n: t.n + x.n, stake: t.stake + x.stake, payout: t.payout + x.payout, win_loss: t.win_loss + x.win_loss, rebate: t.rebate + x.rebate, my_share: t.my_share + x.my_share }), { n: 0, stake: 0, payout: 0, win_loss: 0, rebate: 0, my_share: 0 });
-  total.rebate = Math.round(total.rebate * 100) / 100; total.my_share = Math.round(total.my_share * 100) / 100;
+  const total = items.reduce((t, x) => ({ n: t.n + x.n, stake: t.stake + x.stake, payout: t.payout + x.payout, win_loss: t.win_loss + x.win_loss, rebate: t.rebate + x.rebate, my_share: t.my_share + x.my_share, paid: t.paid + x.paid }), { n: 0, stake: 0, payout: 0, win_loss: 0, rebate: 0, my_share: 0, paid: 0 });
+  total.rebate = Math.round(total.rebate * 100) / 100; total.my_share = Math.round(total.my_share * 100) / 100; total.paid = Math.round([...paid.values()].reduce((x, y) => x + y, 0) * 100) / 100; // 含自己收到的（總代自己不下注也有退水差）
+  // 退水誰出：股東出整條線的（自己不拿）；大股東看全部＝所有股東發出的。欠的：股東自己的，大股東看全部股東加總
+  const debt = v === 0 ? (await ctx.db.prepare('SELECT COALESCE(SUM(rebate_debt), 0) d FROM accounts WHERE level = 1').first()).d : v === 1 ? (p.rebate_debt || 0) : 0;
+  const rebateInfo = { self: Math.round((paid.get(null) || 0) * 100) / 100, paid_out: v <= 1 ? total.paid : null, debt: Math.round(debt * 100) / 100, pending_from: rebateDue(now()) < to ? nextDay(rebateDue(now())) : null };
   // 麵包屑：從我到 p
   const crumbs = [];
   for (const pid of pathIds(p)) {
@@ -1183,7 +1196,7 @@ route('GET', '/report', async (ctx) => {
     const a = pid === p.id ? p : await getAccount(ctx.db, pid);
     crumbs.push({ id: a.id, username: a.username, level_name: LEVELS[a.level] });
   }
-  return json({ ok: true, account: publicAccount(p), from, to, min_date, view_days, items, total, crumbs, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
+  return json({ ok: true, account: publicAccount(p), from, to, min_date, view_days, items, total, crumbs, rebate: rebateInfo, share_label: v <= 3 ? `${p.username} 占成輸贏` : '' });
 });
 
 // ============ 開遊戲／RGS 接口 ============
