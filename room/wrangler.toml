@@ -7,6 +7,8 @@ compatibility_date = "2026-11-01"
 
 [vars]
 PAGES_URL = "https://hocity-credit.pages.dev"
+# 系統玩家補位：1＝開（遊戲規則說明有揭露「桌上座位可能由系統玩家補位」，Jay 12/15 同意）
+MP_AI = "1"
 
 [[durable_objects.bindings]]
 name = "TABLE"

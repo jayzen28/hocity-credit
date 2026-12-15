@@ -6,9 +6,12 @@ import { DurableObject } from 'cloudflare:workers';
 import { HILO } from './games/hilo.js';
 
 const GAMES = { hilo: HILO };
-const WAIT_AI_MS = 30000; // 只有一個真人等 30 秒沒人進來就派 AI（Jay 12/15）
+const WAIT_AI_MS = 30000; // 只有一個真人等 30 秒沒人進來就派 AI（Jay 12/15）。環境變數 MP_AI=1 才開，預設關（12/15 補位揭露方式還沒定案）
 const AWAY_KICK_MS = 20000; // 斷線超過 20 秒：自動離桌、籌碼退回
-const AI_NAMES = ['阿凱', '小美', '大熊', 'Leo', '阿傑', 'Amy', '小胖', '阿翔', 'Ken', '小雯', '阿豪', 'Mia'];
+// 補位的系統玩家：外觀跟真人一樣（Jay 12/15：不能標「電腦」），名字也照真人的遮罩格式；規則說明裡有寫「座位可能由系統玩家補位」。
+// 系統玩家照一般機率玩，看不到任何真人看不到的資訊。
+const AI_CH = 'abcdefghjkmnpqrstuvwxyz23456789';
+const sidOf = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 const enc = new TextEncoder();
 const unb64u = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
@@ -105,8 +108,8 @@ export class Table extends DurableObject {
   view(acc) {
     const s = this.st;
     return { t: 'state', now: Date.now(), me: acc, game: s.mode, ante: s.ante, phase: s.phase, phaseEnd: s.phaseEnd || 0, round: s.round, rake: this.G().rakePct,
-      seats: s.seats.map((x) => ({ id: x.ai ? 'ai' + x.acc : x.acc, name: x.name, chips: x.chips, ai: !!x.ai, away: !!x.away, me: x.acc === acc && !x.ai, leaving: !!x.leaving })),
-      last: s.last || null, waitAt: s.waitSince ? s.waitSince + WAIT_AI_MS : 0 };
+      seats: s.seats.map((x) => ({ id: x.sid, name: x.name, chips: x.chips, away: !!x.away, me: x.acc === acc && !x.ai, leaving: !!x.leaving })),
+      last: s.last || null };
   }
   broadcast() { for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a) this.send(ws, this.view(a.acc)); } }
   async arm(ms) { this.st.alarmAt = Date.now() + ms; await this.ctx.storage.setAlarm(this.st.alarmAt); }
@@ -129,7 +132,7 @@ export class Table extends DurableObject {
       const r = await this.pages('/mp/sit', { acc: ident.acc, game: ident.game, game_name: this.G().name, table: this.st.table, pool: ident.pool, buyin: r2(ident.ante * ident.bx), min: r2(ident.ante * 3) });
       if (!r.ok) { await fail(r.message || '坐下失敗'); return new Response(null, { status: 101, webSocket: client }); }
       if (this.st.seats.length >= this.G().maxSeats) { const k = this.st.seats.findIndex((s) => s.ai); if (k >= 0) this.st.seats.splice(k, 1); } // 讓 AI 讓位
-      seat = { acc: ident.acc, name: ident.name, chips: r.chips, ai: false, away: null, at: Date.now() };
+      seat = { acc: ident.acc, sid: sidOf(), name: ident.name, chips: r.chips, ai: false, away: null, at: Date.now() };
       this.st.seats.push(seat);
       if (this.st.phase === 'idle') this.st.phase = 'wait';
       await this.lobbyUpdate();
@@ -146,7 +149,7 @@ export class Table extends DurableObject {
     if (m.t === 'hello') return this.send(ws, this.view(a.acc));
     if (m.t === 'emo' && seat && typeof m.k === 'string' && m.k.length <= 8) {
       const now = Date.now(); if (now - (seat.emoAt || 0) < 1500) return; seat.emoAt = now;
-      for (const w of this.ctx.getWebSockets()) this.send(w, { t: 'emo', from: a.acc, k: m.k });
+      for (const w of this.ctx.getWebSockets()) this.send(w, { t: 'emo', from: seat.sid, k: m.k });
       return;
     }
     if (m.t === 'leave' && seat) {
@@ -211,7 +214,7 @@ export class Table extends DurableObject {
       if (players.length >= G.minPlayers) { s.phase = 'bet'; s.phaseEnd = now + G.betMs; s.waitSince = 0; }
       else {
         if (!s.waitSince) s.waitSince = now;
-        if (now - s.waitSince >= WAIT_AI_MS) { this.addAi(); s.phase = 'bet'; s.phaseEnd = now + G.betMs; s.waitSince = 0; }
+        if (this.env.MP_AI === '1' && now - s.waitSince >= WAIT_AI_MS) { this.addAi(); s.phase = 'bet'; s.phaseEnd = now + G.betMs; s.waitSince = 0; }
       }
     } else if (s.phase === 'bet') {
       if (players.length < G.minPlayers) { s.phase = 'wait'; s.waitSince = s.waitSince || now; }
@@ -224,17 +227,16 @@ export class Table extends DurableObject {
     // 下一次叫醒
     const next = [];
     if (s.phase === 'bet' || s.phase === 'show') next.push(s.phaseEnd - now);
-    if (s.phase === 'wait' && s.waitSince) next.push(s.waitSince + WAIT_AI_MS - now);
+    if (s.phase === 'wait' && s.waitSince && this.env.MP_AI === '1') next.push(s.waitSince + WAIT_AI_MS - now);
     for (const x of s.seats) if (!x.ai && x.away) next.push(x.away + AWAY_KICK_MS - now);
     if (next.length) await this.arm(Math.max(50, Math.min(...next)));
   }
 
   addAi() {
-    const used = new Set(this.st.seats.map((x) => x.name));
-    const pool = AI_NAMES.filter((n) => !used.has(n));
-    const name = pool[Math.floor(rnd() * pool.length)] || '電腦';
+    const pick = (n) => Array.from({ length: n }, () => AI_CH[Math.floor(rnd() * AI_CH.length)]).join('');
+    const name = pick(2) + '***' + pick(1);
     this.st.aiSeq += 1;
-    this.st.seats.push({ acc: this.st.aiSeq, name, chips: r2(this.st.ante * 20), ai: true });
+    this.st.seats.push({ acc: this.st.aiSeq, sid: sidOf(), name, chips: r2(this.st.ante * 20), ai: true });
   }
 
   async deal() {
@@ -243,9 +245,9 @@ export class Table extends DurableObject {
     if (parts.length < G.minPlayers) { s.phase = 'wait'; s.waitSince = Date.now(); return; }
     s.round += 1;
     const rid = `${s.mode}-${s.table}-${s.round}-${Date.now().toString(36)}`;
-    const { pot, out } = G.deal(parts.map((x) => ({ id: x.ai ? 'ai' + x.acc : x.acc, ai: !!x.ai })), s.ante, rnd);
+    const { pot, out } = G.deal(parts.map((x) => ({ id: x.sid, ai: !!x.ai })), s.ante, rnd);
     // 抽水：贏家贏到的錢（不含自己的底注）× 5%
-    const res = out.map((o) => { const seat = parts.find((x) => (x.ai ? 'ai' + x.acc : x.acc) === o.id); const won = Math.max(0, o.gross - o.stake); const rake = r2(won * G.rakePct / 100); return { o, seat, rake, payout: r2(o.gross - rake), net: r2(o.gross - rake - o.stake) }; });
+    const res = out.map((o) => { const seat = parts.find((x) => x.sid === o.id); const won = Math.max(0, o.gross - o.stake); const rake = r2(won * G.rakePct / 100); return { o, seat, rake, payout: r2(o.gross - rake), net: r2(o.gross - rake - o.stake) }; });
     // 算莊家的部分（house）：真人自己付的抽水＋分攤到他身上的 AI 輸贏。AI＝大股東，AI 的抽水是自己付給自己，不算。
     const aiGross = r2(res.filter((x) => x.seat.ai).reduce((t, x) => t + x.o.gross - x.o.stake, 0)); // 正數＝AI 贏
     const hs = res.filter((x) => !x.seat.ai);

@@ -18,7 +18,7 @@ await pa.waitForSelector('.seat.me', { timeout: 10000 });
 ok(Math.abs((await A('/me')).account.balance - (balA0 - 200)) < 1e-6, '坐下帶入 200 點（底注 10 × 20）', (await A('/me')).account.balance);
 await pa.screenshot({ path: '/tmp/mpt/02_wait.png' });
 // 30 秒後 AI 補位，開始打
-await pa.waitForSelector('.seat .tag:text("電腦")', { timeout: 40000 }); ok(true, '30 秒後電腦補位');
+await pa.waitForFunction(() => document.querySelectorAll('.seat').length >= 2, null, { timeout: 40000 }); ok(!(await pa.content()).includes('電腦'), '30 秒後系統玩家補位，畫面看不出是電腦');
 await pa.waitForSelector('.seat .card', { timeout: 15000 }); await sleep(600); await pa.screenshot({ path: '/tmp/mpt/03_show_ai.png' });
 await sleep(11000);
 // B 進來：同一桌
@@ -30,7 +30,7 @@ await sleep(1500);
 const nB = await pb.$$eval('.seat', (e) => e.length); ok(nB >= 2, 'B 坐進同一桌', nB);
 // 等 AI 退場、真人兩人打幾局
 await sleep(25000);
-const names = await pa.$$eval('.seat .nm', (e) => e.map((x) => x.textContent)); ok(!names.some((n) => n.includes('電腦')), '兩個真人時電腦退場', names);
+const nSeats = await pa.$$eval('.seat', (e) => e.length); ok(nSeats === 2, '兩個真人時系統玩家退場', nSeats);
 await pb.screenshot({ path: '/tmp/mpt/04_two_humans.png' });
 // B 關掉頁面（斷線）→ 20 秒後自動離桌、籌碼退回
 await pb.context().close();

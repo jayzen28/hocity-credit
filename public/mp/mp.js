@@ -70,7 +70,7 @@ function render() {
     const h = hand(x.id);
     return `<div class="seat${x.me ? ' me' : ''}${x.away ? ' away' : ''}" data-id="${esc(x.id)}" style="left:${left}%;top:${top}%">
       <div class="av">${esc(x.name.slice(0, 1))}</div>
-      <div class="nm">${esc(x.me ? '我' : x.name)}${x.ai ? '<span class="tag">電腦</span>' : ''}${x.away ? '<span class="tag">斷線</span>' : ''}</div>
+      <div class="nm">${esc(x.me ? '我' : x.name)}${x.away ? '<span class="tag">斷線</span>' : ''}</div>
       <div class="ch">${fmt(x.chips)}</div>
       ${h ? cardHtml(h.card, h.win) : s.phase === 'bet' ? '' : ''}
       <div class="net ${h ? (h.net >= 0 ? 'up' : 'down') : ''}">${h ? (h.net >= 0 ? '+' : '') + fmt(h.net) : ''}</div>
@@ -82,7 +82,7 @@ function render() {
 function phaseText() {
   if (!S) return;
   const left = Math.max(0, Math.ceil((S.phaseEnd - (Date.now() + skew)) / 1000));
-  const t = S.phase === 'bet' ? `下一局 ${left} 秒後開始` : S.phase === 'settling' ? '結算中…' : S.phase === 'show' ? (S.last && S.last.hands.find((h) => h.win) ? winnerText() : '') : S.phase === 'wait' ? (S.waitAt ? `等待其他玩家…（${Math.max(0, Math.ceil((S.waitAt - (Date.now() + skew)) / 1000))} 秒後電腦補位）` : '等待其他玩家…') : '';
+  const t = S.phase === 'bet' ? `下一局 ${left} 秒後開始` : S.phase === 'settling' ? '結算中…' : S.phase === 'show' ? (S.last && S.last.hands.find((h) => h.win) ? winnerText() : '') : S.phase === 'wait' ? '等待其他玩家…' : '';
   $('phase').textContent = t;
 }
 function winnerText() {
