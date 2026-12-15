@@ -190,6 +190,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 #cover .tiers{display:flex;gap:16px}
 #cover .tier{appearance:none;width:200px;padding:14px 10px;border-radius:14px;border:1.5px solid rgba(242,200,106,.75);background:linear-gradient(rgba(40,52,45,.92),rgba(6,10,8,.94));box-shadow:0 8px 20px rgba(0,0,0,.6);color:var(--cream);text-align:center}
 #cover .tier:active{transform:translateY(2px)}
+#cover .tier.low{opacity:.4;border-color:rgba(242,200,106,.3)}
 #cover .tier span{display:block;font-size:15px;color:var(--mute)}
 #cover .tier b{display:block;font:800 36px var(--display);color:var(--gold2)}
 #cover .tier small{display:block;font-size:13.5px;color:var(--cream);margin-top:2px}

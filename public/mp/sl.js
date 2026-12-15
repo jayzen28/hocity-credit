@@ -75,7 +75,7 @@ async function ticket() {
   return d;
 }
 function tierBtns(list, note) {
-  $('tiers').innerHTML = list.map(([t, b], i) => `<button class="tier" data-i="${i}"><span>底注</span><b>${fmt(t)}</b><small>帶入 ${fmt(b)} 點</small></button>`).join('');
+  $('tiers').innerHTML = list.map(([t, b, low], i) => `<button class="tier${low ? ' low' : ''}" data-i="${i}"${low ? ' disabled' : ''}><span>底注</span><b>${fmt(t)}</b><small>${b}</small></button>`).join('');
   $('pnote').innerHTML = note;
   document.querySelectorAll('.tier').forEach((b) => b.onclick = () => { AU.unlock(); tier = Number(b.dataset.i); localStorage.setItem('slTier', tier); connect(); });
 }
@@ -85,14 +85,14 @@ async function showPick(msg) {
   const m = msg ? `<div class="err">${esc(msg)}</div>` : '';
   if (LOCAL) {
     if (demoBal() < DEMO_TIERS[0] * 3) demoBal(DEMO_START); // 試玩點數輸光了：補滿
-    tierBtns(DEMO_TIERS.map((t) => [t, Math.min(t * DEMO_BX, demoBal())]), `${m}試玩點數 ${fmt(demoBal())} 點（不是真錢）。桌上座位可能由系統玩家補位。`);
+    tierBtns(DEMO_TIERS.map((t) => [t, `帶入 ${fmt(Math.min(t * DEMO_BX, demoBal()))} 點`]), `${m}試玩點數 ${fmt(demoBal())} 點（不是真錢）。桌上座位可能由系統玩家補位。`);
     return;
   }
   $('tiers').innerHTML = ''; $('pnote').innerHTML = m || '連線中…';
   try {
     info = await ticket(); info.at = Date.now();
     if (!info.ws) throw new Error('多人遊戲伺服器還沒開通');
-    tierBtns(info.tiers.map((t) => [t, t * info.buyin_x]), `${m}可用額度 ${fmt(info.balance)} 點。桌上座位可能由系統玩家補位。`);
+    tierBtns(info.tiers.map((t, i) => info.balance < t * 3 ? [t, `額度需 ${fmt(t * 3)} 點以上`, true] : [t, (info.caps || [])[i] ? `每次最多射 ${fmt(info.caps[i])}` : '額度直接上桌']), `${m}可用額度 ${fmt(info.balance)} 點，坐下後額度就是籌碼，離桌全部退回。桌上座位可能由系統玩家補位。`);
     if (info.seat) connect(); // 還有座位（斷線、重新整理）：直接回那一桌
   } catch (e) { $('pnote').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
@@ -102,7 +102,7 @@ async function connect() {
     const ante = DEMO_TIERS[tier] || DEMO_TIERS[0], buyin = Math.min(ante * DEMO_BX, demoBal());
     if (buyin < ante * 3) return showPick('試玩點數不夠這一桌');
     demoBal(demoBal() - buyin);
-    const { createLocalTable } = await import('./sl-local.js?v=6');
+    const { createLocalTable } = await import('./sl-local.js?v=7');
     local = createLocalTable(ante, buyin, (m) => { skew = 0; const me = m.seats.find((x) => x.me); if (me) localStorage.setItem('slDemoTable', String(me.chips)); onState(m); }, toast);
     return;
   }
@@ -253,6 +253,7 @@ function onState(m) {
   const prevPhase = S && S.phase;
   S = m;
   $('cover').classList.add('hidden');
+  $('capRule').textContent = m.cap ? `（這一桌每次最多 ${fmt(m.cap)}）` : '';
   const h = S.hand, c = h && h.cur;
   const turnKey = c ? `${S.round}|${h.lap}|${c.sid}|${c.posts.join(',')}` : '';
   if (c && S.phase === 'reveal' && seen.res !== turnKey && !first && c.act && c.act.bet) holdReveal = true; // 先擋住，等第三張在畫面上翻開
@@ -266,7 +267,7 @@ function onState(m) {
     if (!first) { for (const sid of h.order) if (seatPos[sid]) flyChips(seatPos[sid], POT, 2); }
   }
   $('lapTag').textContent = h ? `第 ${h.lap} 圈` : ''; $('lapTag').classList.toggle('on', !!h);
-  if (!holdReveal) drawPot(h ? h.pot : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante);
+  if (!holdReveal) drawPot(h ? h.pot : S.carry > 0 ? S.carry : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante);
   if (c && turnKey !== seen.turn) { // 輪到下一個人：發兩張門柱
     seen.turn = turnKey; const inst = first; queue(() => dealPosts(c, inst));
     if (c.sid === mySid() && S.phase === 'turn' && !first) AU.turn();
@@ -452,7 +453,7 @@ function tick() {
   } else if (s.phase === 'settling') t = '結算中…';
   else if (s.phase === 'show' && s.last && s.last.sl) {
     const mine = s.last.nets.find((x) => x.id === mySid());
-    t = s.last.refund > 0 ? `繞完 ${s.last.laps} 圈，剩下平均退回` : '底池射光，這一局結束';
+    t = s.last.carry > 0 ? `沒人能再射，底池 ${fmt(s.last.carry)} 留到下一局` : '底池射光，這一局結束';
     if (mine) sub = `你這局 <span class="${mine.net >= 0 ? 'up' : 'down'}">${sgn(mine.net)}</span>`;
   }
   $('msg').innerHTML = `${t}${sub ? `<small>${sub}</small>` : ''}`;
@@ -563,8 +564,8 @@ $('rulesBody').innerHTML = `
   ${ex(mc(4), mc(10, 3), mc(12, 1), '其他點數＝<b>射出</b>，押注放進底池。')}
   ${ex(mc(6), mc(7, 3), '', '門柱相鄰（例如 6、7）：中間沒有牌，自動過。')}
   ${ex(mc(8), mc(8, 3), qm('▲▼'), '門柱同點：改<b>猜大或猜小</b>，猜中從底池拿走押注；第三張又是 8（<b>三條</b>）押注 <b>3 倍</b>進底池。一對 A 只能猜大、一對 K 只能猜小。')}
-  <h4>一局怎麼結束</h4><p>不限圈數，一直輪流射到底池被射光為止，大家再重放底注開下一局。</p>
-  <h4>押注上限</h4><p>最多押整個底池，也不能超過自己桌上籌碼的一半（同點時三分之一），撞柱一定付得出來。</p>
+  <h4>一局怎麼結束</h4><p>不限圈數，一直輪流射到底池被射光為止，大家再重放底注開下一局。如果桌上已經沒有人射得起（額度不夠、斷線或離桌），這一局先結算，底池留在這一桌，滾進下一局繼續搶。</p><h4>離桌</h4><p>一局進行中也可以按「離桌」，這一手翻完就離開，桌上籌碼全部退回額度；這一局已經放進底池的錢留在底池，由還在桌上的人繼續搶。</p>
+  <h4>押注上限</h4><p>最多押整個底池<span id="capRule"></span>，也不能超過自己籌碼的一半（同點時三分之一），撞柱一定付得出來。</p>
   <h4>旁注（平台坐莊）</h4><p>一局進行中隨時可以押旁注，押的是<b>下一手</b>：每一手發門柱前有 4 秒，發牌那一刻鎖住。每點一下加一份底注，每種每手最多 10 份。不管射門的人射不射，第三張都會翻開：</p>
   <table class="sb">${SIDE_HELP}</table><p>門柱一翻開就先結算門柱對子、柱和大小；第三張翻開再結算牌型。</p><p>這一局結束時還沒用到的旁注原數退回。</p>
   <h4>其他</h4><p>輪到你 15 秒沒決定當作不射；咪牌 8 秒沒開自動翻開。桌上座位可能由系統玩家補位，系統玩家照一般打法玩，看不到任何玩家看不到的牌，也不影響發牌。</p>`;
