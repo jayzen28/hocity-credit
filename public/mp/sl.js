@@ -27,6 +27,7 @@ const FIT = { s: 1, rot: false };
 function fit() {
   const w = innerWidth, h = innerHeight, rot = h > w, s = rot ? Math.min(h / 1280, w / 720) : Math.min(w / 1280, h / 720);
   FIT.s = s; FIT.rot = rot;
+  document.body.classList.toggle('mob', s < 0.8); // 手機：舞台縮很小，字放大約 1.3 倍（Jay 12/15 嫌字小）
   const t = `translate(-50%,-50%) ${rot ? 'rotate(90deg) ' : ''}scale(${s})`;
   $('stage').style.transform = t; $('stage').style.setProperty('--fit', t);
 }
@@ -138,8 +139,8 @@ const send = (o) => {
 };
 
 // ── 畫面工具
-const POS_ME = [640, 652];
-const POS = [[245, 652], [112, 430], [1168, 430], [1035, 652]]; // 一桌最多 5 人（Jay 12/15）：自己左手邊開始順時針；下排兩位讓出自己頭像上方的旁注圈
+const POS_ME = [640, 630];
+const POS = [[245, 630], [112, 420], [1168, 420], [1035, 630]]; // 一桌最多 5 人（Jay 12/15）：自己左手邊開始順時針；下排兩位讓出自己頭像上方的旁注圈
 const POT = [930, 478], SHOE = [985, 300];
 const CARD_AT = { L: [468, 418], M: [598, 418], R: [728, 418] };
 const mySid = () => { const x = S && S.seats.find((y) => y.me); return x ? x.id : null; };
@@ -498,7 +499,7 @@ function renderAct() {
 const SIDE_ODDS = { pair: '1賠11', hand: '最高 1賠40', big: '15～26 · 1賠1', small: '2～13 · 1賠1' };
 const HAND_NM = { sf: '同花順', t3: '三條', st: '順子', fl: '同花' };
 // 旁注圈放在自己頭像上方的桌面上（Jay 12/15：像 21 點一樣），點一下加一份底注，右邊 ✕ 全部收回
-const SIDE_X = [-202, -92, 92, 202], SIDE_Y = [572, 562, 562, 572];
+const SIDE_X = [-226, -110, 110, 226], SIDE_Y = [568, 566, 566, 568]; // 放在門柱牌下方、我的頭像兩側，不壓到牌
 let sideKey = '', sideFlash = {};
 function drawSide() {
   const h = S && S.hand, sd = h && h.side, box = $('side');
@@ -513,7 +514,7 @@ function drawSide() {
     return `<button type="button" class="sb${v ? ' on' : ''}${sideFlash[x.id] ? ' ' + sideFlash[x.id] : ''}" data-k="${x.id}" style="left:${640 + SIDE_X[k]}px;top:${SIDE_Y[k]}px">
       <span class="n">${x.name}</span><span class="o">${SIDE_ODDS[x.id] || ''}</span>
       ${v ? `<span class="stk">${Array.from({ length: n }, (_, q) => `<i style="--i:${q}"></i>`).join('')}<b>${fmt(v)}</b></span>` : ''}${cur ? `<span class="c">這手 ${fmt(cur)}</span>` : ''}</button>`; }).join('')
-    + (nextTot ? `<button type="button" class="sbx" style="left:${640 + 282}px;top:576px" aria-label="收回旁注">✕</button>` : '');
+    + (nextTot ? `<button type="button" class="sbx" style="left:${640 + 304}px;top:566px" aria-label="收回旁注">✕</button>` : '');
   box.querySelectorAll('.sb').forEach((b) => b.onclick = () => { AU.unlock(); AU.chip(); send({ t: 'side', k: b.dataset.k, n: 1 }); });
   const x = box.querySelector('.sbx'); if (x) x.onclick = () => send({ t: 'side', n: 'clear' });
 }
