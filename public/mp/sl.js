@@ -139,7 +139,7 @@ const send = (o) => {
 
 // ── 畫面工具
 const POS_ME = [640, 652];
-const POS = [[330, 640], [150, 545], [92, 400], [1188, 400], [1130, 545], [950, 640], [92, 262]]; // 自己左手邊開始順時針
+const POS = [[245, 652], [112, 530], [112, 385], [1168, 385], [1168, 530], [1035, 652], [112, 240]]; // 自己左手邊開始順時針；下排兩位讓出自己頭像上方的旁注圈（12/15）
 const POT = [930, 478], SHOE = [985, 300];
 const CARD_AT = { L: [468, 418], M: [598, 418], R: [728, 418] };
 const mySid = () => { const x = S && S.seats.find((y) => y.me); return x ? x.id : null; };
@@ -189,9 +189,18 @@ function drawPot(pot, ante) {
   }
   amt.innerHTML = `<small>底池</small>${fmt(pot)}`;
 }
-const avatarOf = (name) => AV[hash(name) % AV.length];
+// 同一桌不重複頭像：先用名字算出的那張，被桌上別人用了就往下一張找
+const avUsed = new Map();
+const avatarOf = (name, id) => {
+  const live = new Set((S && S.seats || []).map((x) => String(x.id)));
+  for (const k of [...avUsed.keys()]) if (!live.has(k)) avUsed.delete(k);
+  if (avUsed.has(String(id))) return AV[avUsed.get(String(id))];
+  const taken = new Set(avUsed.values()); let i = hash(name) % AV.length;
+  for (let t = 0; t < AV.length && taken.has(i); t++) i = (i + 1) % AV.length;
+  avUsed.set(String(id), i); return AV[i];
+};
 function seatHtml(x) {
-  return `<div class="net"></div><div class="av"><img alt="" src="${avatarOf(x.name)}" data-ph="${esc(String(x.me ? '我' : x.name).slice(0, 1))}"></div>
+  return `<div class="net"></div><div class="av"><img alt="" src="${avatarOf(x.name, x.id)}" data-ph="${esc(String(x.me ? '我' : x.name).slice(0, 1))}"></div>
     <div class="plate"><div class="nm"></div><div class="ch"></div></div><div class="act"></div>`;
 }
 // 頭像載不到：換成名字第一個字
