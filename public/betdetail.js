@@ -33,6 +33,7 @@ export function modeName(x) {
   if (d.mn === 'poke') return `戳 ${d.n || 1} 格` + (d.per ? `（每格 ${fmt(d.per)}）` : '');
   if (d.cl === 'grab') return (d.auto ? '自動下爪' : '下爪') + (d.kind && CL_NM[d.kind] ? `：${CL_NM[d.kind]}` : '');
   if (d.cl === 'buy') return (d.free ? '免費保夾模式' : '保夾模式') + `，下爪 ${d.n || 0} 次`;
+  if (d.shots) return `射龍門，底注 ${fmt(d.ante)}，射 ${d.shots.length} 手`;
   if (d.mode) return MODE[d.mode] || d.mode;
   if (d.buy != null && d.buy >= 0) return '購買免費遊戲' + ((BUY_NAME[x.game_id] || [])[d.buy] ? `「${BUY_NAME[x.game_id][d.buy]}」` : '');
   return '主遊戲';
@@ -48,6 +49,7 @@ export function summary(x) {
   if (d.mn === 'poke') return modeName(x) + (d.wins ? `，中 ${d.wins} 格` : '，都沒中');
   if (d.cl === 'grab') return modeName(x) + (x.payout > 0 ? '，夾中' + (d.hk > 1 ? `（隱藏版 ×${d.hk}）` : '') : '，' + (CL_OUT[d.out] || '沒夾中'));
   if (d.cl === 'buy') return modeName(x) + (d.wins ? `，夾到 ${d.wins} 隻` : x.payout > 0 ? '，沒夾到，送安慰獎' : '，沒夾到');
+  if (d.shots) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，平');
   if (d.tb || d.bj) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，和');
   return modeName(x) + (x.payout > 0 ? `，中獎${d.mult != null ? ' x' + fmt(d.mult) : ''}` : '，未中獎');
 }
@@ -462,13 +464,27 @@ function clSteps(r) {
   return out.join('');
 }
 
+// ---- 射龍門（多人底池）：一筆注單＝一整局（放底注到底池射光或繞完 5 圈）----
+const SL_R = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'], SL_S = ['♣', '♦', '♥', '♠'];
+const slCard = (c) => `<b>${SL_R[c % 13]}${SL_S[Math.floor(c / 13)]}</b>`;
+const SL_RES = { win: '射中', out: '射出', post: '撞柱（輸 2 倍）', triple: '三條（輸 3 倍）' };
+function slSteps(d) {
+  const out = [`<div class="bstep hd">${d.players} 人同桌，每人底注 ${fmt(d.ante)}，開局底池 ${fmt(d.pot0)}</div>`];
+  if (!d.shots.length) out.push('<div class="bstep muted">這一局沒有射門（都不射或門柱相鄰）</div>');
+  d.shots.forEach((x) => out.push(`<div class="bstep">第 ${x.lap} 圈　門柱 ${slCard(x.p[0])} ${slCard(x.p[1])}　${x.side ? (x.side === 'hi' ? '猜大' : '猜小') + '，' : ''}押 ${fmt(x.bet)}　開出 ${slCard(x.c)}：${SL_RES[x.res] || x.res}　${x.d > 0 ? `<b class="win">+${fmt(x.d)}</b>` : `<b class="lose">${fmt(x.d)}</b>`}</div>`));
+  if (d.rake) out.push(`<div class="bstep muted">射中贏的錢抽 5%：共 ${fmt(d.rake)}</div>`);
+  if (d.refund) out.push(`<div class="bstep">繞完 ${d.laps} 圈底池沒射光，平均退回 ${fmt(d.refund)}</div>`);
+  return out.join('');
+}
+
 // 完整明細。b＝/api/bet/:id 回來的 bet
 export function detailHtml(b) {
   const d = b.detail || {}, wl = Math.round((b.payout - b.stake) * 100) / 100, r = b.result || {};
   const row = (k, v) => `<div class="brow"><span>${k}</span><span>${v}</span></div>`;
   let steps = '';
   try {
-    if (r.rc) steps = rcSteps(r);
+    if (d.shots) steps = slSteps(d);
+    else if (r.rc) steps = rcSteps(r);
     else if (r.mn) steps = mnSteps(r);
     else if (r.cl) steps = clSteps(r);
     else if (r.tickets) steps = scSteps(r);

@@ -1083,6 +1083,7 @@ const LIVE_GAMES = {
   'dreamy-claw': { name: '夢幻娃娃機', cat: 'slot', cl: true },
   // mp＝多人遊戲：牌桌在 room/ Worker，錢走 /api/mp/*（見檔案最後「多人遊戲」）
   'mp-hilo': { name: '連線比大小', cat: 'multi', mp: 'hilo' },
+  'mp-shelongmen': { name: '射龍門', cat: 'multi', mp: 'sl' },
   'little-mary': { name: '小瑪莉', cat: 'mini', mn: 'mary' },
   'night-market-pin-ball': { name: '夜市小鋼珠', cat: 'mini', mn: 'pin' },
   'poke-and-win': { name: '戳戳樂', cat: 'mini', mn: 'poke' },
@@ -2285,7 +2286,7 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
 // 帳的規則（Jay 12/15）：真人之間的輸贏直接轉給贏家，各層不吃；抽水＝玩家輸的錢、照占成分；跟 AI（＝大股東）的輸贏照占成分。
 //   所以每張注單多存 house（算莊家的那部分），報表的占成用 house；其餘是線跟線之間轉交，看 /api/mp-report。
 // 配桌：幣別＋幣值相同的線才同桌（Jay 12/15），pool＝'TWD:1' 這種字串。
-const MP_TIERS_TWD = { hilo: [10, 50, 100] }; // 底注（台幣基準），照線的幣值換算
+const MP_TIERS_TWD = { hilo: [10, 50, 100], sl: [10, 50, 100] }; // 底注（台幣基準），照線的幣值換算
 const MP_BUYIN_X = 20; // 帶入籌碼＝底注 × 20
 const MP_STALE = 30 * 60; // 牌桌 30 分鐘沒動靜：座位上的籌碼自動還回額度
 const mpPool = (line) => line && line.currency ? `${line.currency}:${Number(line.unit_value) > 0 ? Number(line.unit_value) : 1}` : 'TWD:1';
@@ -2362,7 +2363,8 @@ async function mpInternal(ctx, path) {
       if (!acc || !seat || seat.table_id !== String(b.table)) return json({ ok: false, code: 'no_seat', message: 'player not seated', acc: r.acc });
       const r2 = (x) => Math.round(Number(x) * 100) / 100;
       const stake = r2(r.stake), payout = r2(r.payout), house = r2(r.house);
-      if (!(stake > 0) || !(payout >= 0) || !Number.isFinite(house) || stake > seat.chips + 1e-9) return json({ ok: false, code: 'bad', message: 'bad result', acc: r.acc });
+      if (!(stake > 0) || !(payout >= 0) || !Number.isFinite(house) || seat.chips - stake + payout < -1e-9) // 輪流制（射龍門）一局裡可能贏了又押出去，所以只檢查結算後籌碼不為負
+        return json({ ok: false, code: 'bad', message: 'bad result', acc: r.acc });
       if ((await effectiveStatus(db, acc)) !== 'active') kick.push(acc.id);
       const snap = await betSnapshot(db, acc, lg.cat);
       const chips = '(SELECT chips FROM mp_seats WHERE account_id = ?)';

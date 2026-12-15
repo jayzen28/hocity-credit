@@ -1,0 +1,84 @@
+import { chromium } from 'playwright'; // 射龍門端到端測試。執行：先開 pages dev（8788）與 room/ 的 wrangler dev（8787），再 node scripts/mp/sl.mjs
+import { execSync } from 'node:child_process';
+import { setup } from './setup.mjs';
+const BASE = 'http://localhost:8788', OUT = '/tmp/mpt/sl';
+execSync(`mkdir -p ${OUT}`);
+let pass = 0, failN = 0; const ok = (c, n, x) => { if (c) { pass++; console.log('✓', n); } else { failN++; console.log('✗', n, x !== undefined ? JSON.stringify(x) : ''); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { boss, A, B } = await setup();
+const balA0 = (await A('/me')).account.balance, balB0 = (await B('/me')).account.balance;
+const lobby = await A('/lobby');
+ok(lobby.games.some((g) => g.id === 'mp-shelongmen' && g.cat === 5 && g.live), '大廳多人分類有射龍門');
+const la = await A('/game/launch', { game_id: 'mp-shelongmen' }); ok(la.ok && la.url.includes('/mp/sl.html'), '開遊戲網址', la);
+const browser = await chromium.launch();
+const mk = async () => { const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); return ctx.newPage(); };
+const errs = [];
+const pa = await mk(); pa.on('pageerror', (e) => errs.push(String(e)));
+await pa.goto(la.url.replace(/^https?:\/\/[^/]+/, BASE));
+await pa.waitForSelector('.tier'); await pa.screenshot({ path: OUT + '/01_pick.png' });
+ok((await pa.textContent('#pick')).includes('系統玩家補位'), '規則有系統玩家補位的揭露');
+await pa.click('.tier >> nth=0');
+await pa.waitForSelector('.seat.me', { timeout: 10000 });
+ok(Math.abs((await A('/me')).account.balance - (balA0 - 200)) < 1e-6, '坐下帶入 200 點');
+await pa.waitForFunction(() => document.querySelectorAll('.seat').length >= 2, null, { timeout: 45000 });
+ok(!(await pa.content()).includes('電腦'), '30 秒後系統玩家補位，畫面看不出是電腦');
+
+// 自動玩：輪到就隨機選金額，七成射、三成不射
+let shots = 0, maxSeats = 0, sawPanel = false, sawReveal = false;
+async function play(p, ms, tag) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    maxSeats = Math.max(maxSeats, await p.$$eval('.seat', (e) => e.length).catch(() => 0));
+    const act = await p.$('#act:not(.hidden)');
+    if (act) {
+      if (!sawPanel) { sawPanel = true; await p.screenshot({ path: `${OUT}/03_${tag}_turn.png` }); }
+      const qs = await p.$$('#act .quick button'); if (qs.length) await qs[Math.floor(Math.random() * qs.length)].click().catch(() => {});
+      const shoot = await p.$$('#act .btn.shoot');
+      if (shoot.length && Math.random() < 0.7) { await shoot[Math.floor(Math.random() * shoot.length)].click().catch(() => {}); shots++; }
+      else await p.click('#bpass').catch(() => {});
+      await sleep(400);
+      if (!sawReveal) { await sleep(500); sawReveal = true; await p.screenshot({ path: `${OUT}/04_${tag}_reveal.png` }); }
+    }
+    await sleep(300);
+  }
+}
+await play(pa, 150000, 'a');
+await pa.screenshot({ path: OUT + '/05_a_more_ai.png' });
+ok(shots > 0, 'A 有射門', shots);
+ok(maxSeats >= 3, '只有一個真人時系統玩家陸續進來（不只一個）', maxSeats);
+
+// B 進來
+const lb = await B('/game/launch', { game_id: 'mp-shelongmen' });
+const pb = await mk(); pb.on('pageerror', (e) => errs.push(String(e)));
+await pb.goto(lb.url.replace(/^https?:\/\/[^/]+/, BASE)); await pb.waitForSelector('.tier'); await pb.click('.tier >> nth=0');
+await pb.waitForSelector('.seat.me', { timeout: 10000 });
+const nB = await pb.$$eval('.seat', (e) => e.length); ok(nB >= 2, 'B 坐進同一桌', nB);
+sawPanel = false; sawReveal = false;
+await Promise.all([play(pa, 120000, 'a2'), play(pb, 120000, 'b')]);
+await pb.screenshot({ path: OUT + '/06_b.png' });
+const aiLeft = await pa.$$eval('.seat', (e) => e.length); ok(aiLeft <= 3, '兩個真人時系統玩家一個一個離開', aiLeft);
+
+// A 按離桌（這一局結束後才走），B 關頁面（斷線 20 秒自動離桌）
+await pa.click('#leave'); await pb.context().close();
+await pa.waitForSelector('#pick:not(.hidden)', { timeout: 240000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
+await sleep(30000);
+const balA1 = (await A('/me')).account.balance, balB1 = (await B('/me')).account.balance;
+const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+const bA = await A(`/bets?from=${today}&to=${today}&game=mp-shelongmen`), bB = await B(`/bets?from=${today}&to=${today}&game=mp-shelongmen`);
+const net = (d) => d.summary.payout - d.summary.stake;
+ok(bA.summary.n >= 1, 'A 有注單', bA.summary);
+ok(Math.abs(balA1 - (balA0 + net(bA))) < 0.01, 'A 額度＝原本＋每局輸贏', { balA1, balA0, net: net(bA) });
+ok(Math.abs(balB1 - (balB0 + net(bB))) < 0.01, 'B 額度＝原本＋每局輸贏', { balB1, balB0, net: net(bB) });
+const rep = await boss(`/mp-report?from=${today}&to=${today}`);
+ok(rep.ok && rep.ai.some((x) => x.game_id === 'mp-shelongmen'), 'AI 輸贏報表有射龍門', rep.ai);
+ok(Math.abs(rep.xfer.reduce((t, x) => t + x.pay, 0)) < 0.05, '股東間互付加總為 0', rep.xfer);
+// 每一局：真人輸的總額（放進去－拿回來）＝抽水＋AI 贏的（錢不會憑空多或少）
+const q = (sql) => JSON.parse(execSync(`npx wrangler d1 execute hocity-credit --local --json --command "${sql}"`, { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'ignore'] }).toString())[0].results;
+const rounds = q("SELECT substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1) r, SUM(b.stake-b.payout) loss, SUM(b.house) house, (SELECT net FROM mp_ai_log l WHERE l.round_id = substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1)) ai FROM bets b WHERE b.game_id='mp-shelongmen' GROUP BY r");
+const bad = rounds.filter((x) => Math.abs(x.loss - x.house) > 0.05);
+ok(rounds.length >= 2 && !bad.length, `每局真人輸的＝抽水＋AI 輸贏（${rounds.length} 局）`, bad.slice(0, 3));
+const det = JSON.parse((q("SELECT detail FROM bets WHERE game_id='mp-shelongmen' ORDER BY id DESC LIMIT 1")[0] || {}).detail || '{}');
+ok(Array.isArray(det.shots) && det.ante > 0, '注單明細有每一手射門', det);
+console.log('page errors', errs);
+console.log(`pass ${pass} fail ${failN}`);
+await browser.close();
