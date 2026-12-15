@@ -222,6 +222,7 @@ function summaryCard() {
     ${a.has_share ? `<div class="stat"><div class="k">占成</div><div class="v num">${a.share_pct}%</div></div>` : ''}
     ${line && line.currency ? `<div class="stat"><div class="k">幣別／幣值</div><div class="v num" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} ${esc(line.currency_name || '')}</div></div>` : ''}
   </div>
+  ${a.rebate_debt > 0 ? `<div class="card" style="border-color:var(--red2)">發退水時點數不夠，目前欠 <b class="num">${fmt(a.rebate_debt)}</b> 點。手上有點數後，每天中午發退水時會先補扣。</div>` : ''}
   ${m.pending ? `<div class="card pend-note"><span>有 <b>${m.pending}</b> 個推薦註冊等你審核</span><button class="btn sm" data-pending>去審核</button></div>` : ''}
   ${m.eff_status !== 'active' ? `<div class="card" style="border-color:var(--warn)">帳號目前「${m.eff_status === 'nobet' ? '停押' : esc(m.eff_status)}」，不能下注或開新帳號。</div>` : ''}`;
 }
@@ -263,7 +264,7 @@ function itemHtml(it) {
   return `<div class="item">
     <div class="main">
       <div class="name">${esc(it.username)}${it.nickname ? ` <span class="muted">(${esc(it.nickname)})</span>` : ''}<span class="badge">${esc(it.level_name)}</span><span class="badge ${it.status}">${esc(it.status_name)}</span></div>
-      <div class="sub num">額度 ${fmt(it.balance)}${it.can_have_children ? ` · 線下額度 ${fmt(it.team_balance)} · 下線 ${it.children}` : ''}${it.has_share ? ` · 占成 ${it.share_pct}%` : ''}${it.code ? ` · 代號 ${esc(it.code)}` : ''}</div>
+      <div class="sub num">額度 ${fmt(it.balance)}${it.can_have_children ? ` · 線下額度 ${fmt(it.team_balance)} · 下線 ${it.children}` : ''}${it.has_share ? ` · 占成 ${it.share_pct}%` : ''}${it.code ? ` · 代號 ${esc(it.code)}` : ''}${it.rebate_debt > 0 ? ` · <span style="color:var(--red2)">欠退水 ${fmt(it.rebate_debt)}</span>` : ''}</div>
     </div>
     <div class="acts">
       ${it.can_have_children ? `<button class="btn ghost sm" data-go="${it.id}">下線 ›</button>` : ''}
@@ -277,7 +278,7 @@ function tableHtml(items) {
       <td><b>${esc(it.username)}</b>${it.nickname ? `<div class="hint">${esc(it.nickname)}</div>` : ''}</td>
       <td>${esc(it.level_name)}${it.code ? ` <span class="badge">${esc(it.code)}</span>` : ''}</td>
       <td><span class="badge ${it.status}" style="margin:0">${esc(it.status_name)}</span></td>
-      <td class="r num">${fmt(it.balance)}</td>
+      <td class="r num">${fmt(it.balance)}${it.rebate_debt > 0 ? `<div class="hint" style="color:var(--red2)">欠退水 ${fmt(it.rebate_debt)}</div>` : ''}</td>
       <td class="r num">${it.can_have_children ? fmt(it.team_balance) : '—'}</td>
       <td class="r num">${it.has_share ? it.share_pct + '%' : '—'}</td>
       <td class="r num">${it.can_have_children ? it.children : '—'}</td>
@@ -389,7 +390,7 @@ function bindShareholderFields(root) {
 
 async function refreshMe() { S.me = await api('/me'); const w = document.querySelector('.who'); if (w) { const a = S.me.account; w.querySelector('.muted').innerHTML = `手上 <span class="num">${fmt(a.balance)}</span> 點`; } }
 
-const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳', rebate: '退水' };
+const LOG_TYPE = { system: '系統加額度', give: '給下線', receive: '上線給', take: '收回下線', return: '被上線收回', bet: '下注', win: '派彩', refund: '退款', adjust: '調帳', rebate: '退水', rebate_out: '發退水' };
 // 額度紀錄：只有上下線之間的轉入／轉出（下注、派彩看注單）；可切 全部／轉入／轉出
 async function loadCreditLog(id, el, dir = '') {
   if (!el.dataset.seg) {

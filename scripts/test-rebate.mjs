@@ -52,12 +52,14 @@ let run = await boss('/rebate/run', { now: at(today, 11, 59) });
 ok(run.ok && run.due === dN(2) && run.days.map((d) => d.day).join(',') === [dN(3), dN(2)].join(','), '中午 12 點前：發 3 天前和前天，昨天還不發', run);
 let b1 = { ag: bal(AG), me: bal(ME), ge: bal(GE), sh: bal(SH) };
 // 代理自己 200×0.5%＝1，加會員 200×(0.5−0.3)%＝0.4；會員 200×0.3%＝0.6（照下注當時的 %，不是後來改的 0.1%）
-// 總代 (0.8−0.5)%×(代理 200＋會員 200)＝1.2；股東 (1−0.8)%×400＝0.8
+// 總代 (0.8−0.5)%×(代理 200＋會員 200)＝1.2；股東不拿，反而要出全部 1.4＋0.6＋1.2＝3.2（＝總代的 0.8%×400）
 const dd = (k) => r2(b1[k] - b0[k]);
-ok(dd('ag') === 1.4 && dd('me') === 0.6 && dd('ge') === 1.2 && dd('sh') === 0.8, '下注的人拿自己的 %，每層上線拿退水差', { ag: dd('ag'), me: dd('me'), ge: dd('ge'), sh: dd('sh') });
-ok(r2(dd('ag') + dd('me') + dd('ge') + dd('sh')) === 4, '整條線加起來＝股東的 1%（400 點流水→4 點）');
+ok(dd('ag') === 1.4 && dd('me') === 0.6 && dd('ge') === 1.2 && dd('sh') === -3.2, '下注的人拿自己的 %，總代以下各層拿退水差，股東出錢', { ag: dd('ag'), me: dd('me'), ge: dd('ge'), sh: dd('sh') });
+ok(r2(dd('ag') + dd('me') + dd('ge') + dd('sh')) === 0, '整條線加起來＝0（大股東不出、系統不加點）');
+const shLog = sql(`SELECT amount, memo FROM credit_log WHERE account_id = ${SH} AND type = 'rebate_out' ORDER BY id`);
+ok(shLog.length === 2 && r2(shLog[0][0] + shLog[1][0]) === -3.2 && shLog[0][1].includes('發退水給線下'), '股東額度紀錄有「發退水」扣款', shLog);
 const pay = sql(`SELECT day, account_id, stake, amount FROM rebate_pay WHERE account_id IN (${SH}, ${GE}, ${AG}, ${ME}) ORDER BY day, account_id`);
-const want = [[dN(3), SH, 300, 0.6], [dN(3), GE, 300, 0.9], [dN(3), AG, 300, 1.2], [dN(3), ME, 100, 0.3], [dN(2), SH, 100, 0.2], [dN(2), GE, 100, 0.3], [dN(2), AG, 100, 0.2], [dN(2), ME, 100, 0.3]].sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+const want = [[dN(3), GE, 300, 0.9], [dN(3), AG, 300, 1.2], [dN(3), ME, 100, 0.3], [dN(2), GE, 100, 0.3], [dN(2), AG, 100, 0.2], [dN(2), ME, 100, 0.3]].sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
 ok(JSON.stringify(pay) === JSON.stringify(want), '每人每天一筆發放紀錄', pay);
 const agMemo = sql(`SELECT memo FROM credit_log WHERE account_id = ${AG} AND type = 'rebate' ORDER BY id LIMIT 1`)[0][0];
 ok(agMemo.includes('自己下注 200') && agMemo.includes('下線下注 100'), '代理的備註分自己下注、下線下注', agMemo);
@@ -66,15 +68,24 @@ ok(agMemo.includes('自己下注 200') && agMemo.includes('下線下注 100'), '
 run = await boss('/rebate/run', { now: at(today, 11, 59) });
 ok(run.ok && run.days.length === 0 && bal(AG) === b1.ag && bal(ME) === b1.me, '同一時間再跑：不會重發', run);
 
-// 3) 12:01：發昨天
+// 3) 12:01：發昨天。股東只剩 0.1 點：照樣全發，扣到 0，欠 1.5（會員 0.6＋代理 0.4＋總代 0.6）
+sql(`UPDATE accounts SET balance = 0.1 WHERE id = ${SH}`);
 run = await boss('/rebate/run', { now: at(today, 12, 1) });
 const b2 = { ag: bal(AG), me: bal(ME) };
+const debt = () => sql(`SELECT balance, rebate_debt FROM accounts WHERE id = ${SH}`)[0];
+ok(JSON.stringify(debt()) === '[0,1.5]', '股東點數不夠：扣到 0、記欠 1.5', debt());
+ok(sql(`SELECT memo FROM credit_log WHERE account_id = ${SH} AND type = 'rebate_out' ORDER BY id DESC LIMIT 1`)[0][0].includes('欠 1.50'), '股東額度紀錄寫欠多少');
 ok(run.ok && run.days.length === 1 && run.days[0].day === dN(1) && r2(b2.me - b1.me) === 0.6 && r2(b2.ag - b1.ag) === 0.4, '中午 12 點後：發昨天（會員昨天 2 注 → 會員 0.6、代理 0.4），今天的不發', { run, d: b2.me - b1.me, a: b2.ag - b1.ag });
 
 // 4) 有人把 rebate_upto 往回撥（或兩台同時發）：主鍵擋住，不會重發
 sql(`UPDATE kv SET v = '${dN(4)}' WHERE k = 'rebate_upto'`);
 const [p1, p2] = await Promise.all([boss('/rebate/run', { now: at(today, 12, 1) }), boss('/rebate/run', { now: at(today, 12, 1) })]);
 ok(p1.ok && p2.ok && bal(AG) === b2.ag && bal(ME) === b2.me, '進度被撥回去、兩個同時跑：額度都不變（不會重發）', [p1, p2]);
+// 4b) 股東有點數了：下次發退水先補扣欠的
+sql(`UPDATE accounts SET balance = 10 WHERE id = ${SH}`);
+sql(`UPDATE kv SET v = '${dN(2)}' WHERE k = 'rebate_upto'`);
+const [q1, q2] = await Promise.all([boss('/rebate/run', { now: at(today, 12, 1) }), boss('/rebate/run', { now: at(today, 12, 1) })]);
+ok(q1.ok && q2.ok && JSON.stringify(debt()) === '[8.5,0]', '補扣欠的 1.5（兩個同時跑也只扣一次）', debt());
 
 // 5) 額度紀錄：玩家看得到「退水」轉入
 const cl = await me('/credit-log?dir=in');
