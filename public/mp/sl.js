@@ -302,7 +302,7 @@ let SQ = null;
 function startSqueeze(c, instant) {
   const mine = c.sid === mySid();
   $('betTag').innerHTML = `${fmt(c.act.bet)}<small>${c.act.side ? (c.act.side === 'hi' ? '猜大' : '猜小') : '射門'}</small>`; $('betTag').classList.add('on');
-  if (seatPos[c.sid] && !instant) flyChips(seatPos[c.sid], [640, 556], 3);
+  if (seatPos[c.sid] && !instant) flyChips(seatPos[c.sid], [640, 514], 3);
   seatAct(c.sid, c.act.side ? (c.act.side === 'hi' ? `猜大 ${fmt(c.act.bet)}` : `猜小 ${fmt(c.act.bet)}`) : `射門 ${fmt(c.act.bet)}`, 2400);
   if (c.third == null) return;
   placeCard('M', c.third, { back: true, fly: !instant });
@@ -488,28 +488,26 @@ function renderAct() {
 // ── 旁注：押下一手（發門柱前鎖住），平台坐莊
 const SIDE_ODDS = { pair: '1賠11', hand: '最高 1賠40', big: '15～26 · 1賠1', small: '2～13 · 1賠1' };
 const HAND_NM = { sf: '同花順', t3: '三條', st: '順子', fl: '同花' };
-let sideOpen = localStorage.getItem('slSideOpen') !== '0', sideKey = '';
+// 旁注圈放在自己頭像上方的桌面上（Jay 12/15：像 21 點一樣），點一下加一份底注，右邊 ✕ 全部收回
+const SIDE_X = [-202, -92, 92, 202], SIDE_Y = [572, 562, 562, 572];
+let sideKey = '', sideFlash = {};
 function drawSide() {
-  const h = S && S.hand, sd = h && h.side, box = $('side'), btn = $('sideB');
+  const h = S && S.hand, sd = h && h.side, box = $('side');
   const myTurn = h && h.cur && h.cur.sid === mySid() && ['turn', 'squeeze'].includes(S.phase);
-  btn.style.display = sd ? '' : 'none';
-  const nextTot = sd && sd.next ? Object.values(sd.next).reduce((a, b) => a + b, 0) : 0;
-  btn.innerHTML = `旁注${nextTot ? `<b>${fmt(nextTot)}</b>` : ''}`;
-  box.classList.toggle('on', !!sd && sideOpen && !myTurn);
+  box.classList.toggle('on', !!sd && !myTurn);
+  box.classList.toggle('call', !!sd && S.phase === 'side');
   if (!sd) { box.innerHTML = ''; sideKey = ''; return; }
-  const key = JSON.stringify([sd.next, sd.cur, S.phase === 'side', h.sideUnit]);
+  const key = JSON.stringify([sd.next, sd.cur, h.sideUnit, sideFlash]);
   if (key === sideKey) return; sideKey = key;
-  const unit = h.sideUnit;
-  box.innerHTML = `<div class="hd"><span>旁注 <small>押下一手 · 每點一下 ${fmt(unit)}</small></span><span class="st">${S.phase === 'side' ? '<b class="lock" id="sideCd"></b>' : ''}<button type="button" class="tb" id="sideClr"${nextTot ? '' : ' disabled'}>清除</button><button type="button" class="tb" id="sideHide">收起</button></span></div>
-    <div class="cells">${(h.sides || []).map((x) => { const v = (sd.next && sd.next[x.id]) || 0, cur = (sd.cur && sd.cur[x.id]) || 0;
-      return `<button type="button" class="cell${v ? ' on' : ''}" data-k="${x.id}"><span class="n">${x.name}</span><span class="o">${SIDE_ODDS[x.id] || ''}</span>
-        <span class="v">${v ? fmt(v) : '&nbsp;'}</span>${cur ? `<span class="c">這手 ${fmt(cur)}</span>` : ''}</button>`; }).join('')}</div>`;
-  box.querySelectorAll('.cell').forEach((b) => b.onclick = () => { AU.unlock(); AU.chip(); send({ t: 'side', k: b.dataset.k, n: 1 }); b.classList.add('tap'); setTimeout(() => b.classList.remove('tap'), 160); });
-  $('sideClr').onclick = () => send({ t: 'side', n: 'clear' });
-  $('sideHide').onclick = () => { sideOpen = false; localStorage.setItem('slSideOpen', '0'); drawSide(); };
+  const nextTot = sd.next ? Object.values(sd.next).reduce((a, b) => a + b, 0) : 0;
+  box.innerHTML = (h.sides || []).map((x, k) => { const v = (sd.next && sd.next[x.id]) || 0, cur = (sd.cur && sd.cur[x.id]) || 0, n = Math.min(5, Math.ceil(v / h.sideUnit));
+    return `<button type="button" class="sb${v ? ' on' : ''}${sideFlash[x.id] ? ' ' + sideFlash[x.id] : ''}" data-k="${x.id}" style="left:${640 + SIDE_X[k]}px;top:${SIDE_Y[k]}px">
+      <span class="n">${x.name}</span><span class="o">${SIDE_ODDS[x.id] || ''}</span>
+      ${v ? `<span class="stk">${Array.from({ length: n }, (_, q) => `<i style="--i:${q}"></i>`).join('')}<b>${fmt(v)}</b></span>` : ''}${cur ? `<span class="c">這手 ${fmt(cur)}</span>` : ''}</button>`; }).join('')
+    + (nextTot ? `<button type="button" class="sbx" style="left:${640 + 282}px;top:576px" aria-label="收回旁注">✕</button>` : '');
+  box.querySelectorAll('.sb').forEach((b) => b.onclick = () => { AU.unlock(); AU.chip(); send({ t: 'side', k: b.dataset.k, n: 1 }); });
+  const x = box.querySelector('.sbx'); if (x) x.onclick = () => send({ t: 'side', n: 'clear' });
 }
-$('sideB').onclick = () => { sideOpen = !sideOpen; localStorage.setItem('slSideOpen', sideOpen ? '1' : '0'); sideKey = ''; drawSide(); };
-setInterval(() => { const e = $('sideCd'); if (e && S && S.phase === 'side') e.textContent = `${Math.max(0, Math.ceil(((S.phaseEnd || 0) - (Date.now() + skew)) / 1000))} 秒後發牌`; }, 200);
 // 旁注結果（門柱翻開先結算門柱對子、柱和；第三張翻開再結算牌型）：跳出輸贏金額
 let sideSeenN = 0, sideSeenKey = '';
 function sideResult(c, instant, delay = 0) {
@@ -525,7 +523,9 @@ function sideResult(c, instant, delay = 0) {
     const el = document.createElement('div'); el.className = `sidePop ${net >= 0 ? 'up' : 'down'}`;
     el.innerHTML = `<small>旁注 ${items.map((x) => `${esc(nm(x))}${x.pay > 0 ? ' ✓' : ' ✕'}`).join('、')}</small>${net > 0 ? '+' : ''}${fmt(net)}`;
     $('stage').appendChild(el); setTimeout(() => el.remove(), 3400);
-    if (win.length) { AU.win(); flyChips([640, 330], POS_ME, 5); }
+    for (const x of items) sideFlash[x.id] = x.pay > 0 ? 'win' : 'lose';
+    drawSide(); setTimeout(() => { sideFlash = {}; drawSide(); }, 2600);
+    if (win.length) { AU.win(); for (const x of win) { const k = (h.sides || []).findIndex((y) => y.id === x.id); if (k >= 0) flyChips([640, 330], [640 + SIDE_X[k], SIDE_Y[k]], 4); } }
   }, delay);
 }
 

@@ -30,7 +30,7 @@ async function play(p, ms, tag) {
   while (Date.now() < end) {
     maxSeats = Math.max(maxSeats, await p.$$eval('.seat', (e) => e.length).catch(() => 0));
     // 旁注：隨機押幾種（押的是下一手）
-    if (tag === 'a' && Math.random() < 0.15) { const k = await p.evaluate(() => { const c = [...document.querySelectorAll('#side.on .cell')]; if (!c.length) return null; const e = c[Math.floor(Math.random() * c.length)]; e.click(); return e.dataset.k; }).catch(() => null); if (k) sideClicks++; }
+    if (tag === 'a' && Math.random() < 0.15) { const k = await p.evaluate(() => { const c = [...document.querySelectorAll('#side.on .sb')]; if (!c.length) return null; const e = c[Math.floor(Math.random() * c.length)]; e.click(); return e.dataset.k; }).catch(() => null); if (k) sideClicks++; }
     if (!sawSideRes && await p.$('.sidePop')) { sawSideRes = true; await p.screenshot({ path: `${OUT}/04s_${tag}_side.png` }); }
     const act = await p.$('#act.on');
     if (act) {

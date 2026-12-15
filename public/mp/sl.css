@@ -64,7 +64,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 #lapTag{position:absolute;left:50%;top:386px;transform:translateX(-50%);z-index:6;padding:3px 14px;border-radius:999px;background:rgba(0,0,0,.55);border:1px solid rgba(242,200,106,.35);font:600 14px system-ui;color:var(--cream);letter-spacing:.08em;opacity:0;transition:opacity .3s;white-space:nowrap}
 #lapTag.on{opacity:1}
 /* 押注金額（射門時放在牌下） */
-#betTag{position:absolute;left:50%;top:542px;transform:translateX(-50%) scale(.6);z-index:7;padding:4px 14px 4px 34px;border-radius:999px;background:linear-gradient(rgba(60,40,8,.95),rgba(20,12,2,.95));border:1.5px solid var(--gold);font:800 20px var(--display);color:var(--gold2);opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
+#betTag{position:absolute;left:50%;top:500px;transform:translateX(-50%) scale(.6);z-index:7;padding:4px 14px 4px 34px;border-radius:999px;background:linear-gradient(rgba(60,40,8,.95),rgba(20,12,2,.95));border:1.5px solid var(--gold);font:800 20px var(--display);color:var(--gold2);opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
 #betTag.on{opacity:1;transform:translateX(-50%) scale(1)}
 #betTag:before{content:"";position:absolute;left:7px;top:50%;margin-top:-10px;width:20px;height:20px;border-radius:50%;background:repeating-conic-gradient(#fff 0 12deg,#c0222f 12deg 30deg)}
 #betTag small{font:600 12px system-ui;color:var(--cream);margin-left:6px}
@@ -208,24 +208,25 @@ button{font:inherit;color:inherit;cursor:pointer}
 .seat.turn .plate{border-color:#ffe08a;box-shadow:0 0 14px rgba(255,214,110,.7),0 3px 8px rgba(0,0,0,.6)}
 /* 沒人射也翻開的第三張（旁注用） */
 .card.ghost{opacity:.8;filter:saturate(.7)}
-/* 旁注下注區 */
-#sideB{position:absolute;left:14px;bottom:14px;z-index:30;height:46px;padding:0 16px;border-radius:23px;font-weight:800;font-size:16px}
-#sideB b{margin-left:8px;color:var(--gold2)}
-#side{position:absolute;left:50%;bottom:8px;width:500px;margin-left:-250px;z-index:34;padding:8px 12px 10px;border-radius:16px;background:linear-gradient(rgba(16,46,32,.95),rgba(4,14,9,.96));border:1.5px solid rgba(242,200,106,.6);box-shadow:0 -6px 24px rgba(0,0,0,.6);transform:translateY(140%);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
-#side.on{transform:none}
-#side .hd{display:flex;align-items:center;justify-content:space-between;font:800 17px var(--display);color:var(--gold2);margin-bottom:6px}
-#side .hd small{font:600 12.5px system-ui;color:var(--mute);margin-left:6px}
-#side .hd .st{display:flex;align-items:center;gap:6px}
-#side .hd .tb{height:30px;padding:0 12px;font-size:13px}
-#side .lock{font:700 13px system-ui;color:#ffe08a;margin-right:4px;animation:turnPulse 1s infinite}
-#side .cells{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding-bottom:6px}
-#side .cell{position:relative;height:76px;border-radius:10px;border:1.5px solid rgba(242,200,106,.45);background:radial-gradient(ellipse at 50% 0,rgba(255,255,255,.1),rgba(0,0,0,.25));color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;padding:0;font-family:inherit;transition:transform .12s,border-color .2s}
-#side .cell .n{font:800 18px var(--display);color:#fff6d8}
-#side .cell .o{font-size:12px;color:var(--mute)}
-#side .cell .v{font:800 16px var(--display);color:var(--gold2);min-height:18px}
-#side .cell .c{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);padding:0 7px;border-radius:8px;background:#0d3a24;border:1px solid #4fbf7f;font-size:11px;line-height:16px;color:#bff5d3;white-space:nowrap}
-#side .cell.on{border-color:var(--gold2);box-shadow:inset 0 0 18px rgba(242,200,106,.3)}
-#side .cell.tap{transform:scale(.94)}
+/* 旁注圈：自己頭像上方（像 21 點） */
+#side{position:absolute;inset:0;z-index:8;pointer-events:none;opacity:0;transition:opacity .3s}
+#side.on{opacity:1}
+#side.on .sb,#side.on .sbx{pointer-events:auto}
+#side .sb{position:absolute;width:104px;height:50px;margin:-25px 0 0 -52px;border-radius:50%;border:2px solid rgba(255,240,200,.75);background:radial-gradient(ellipse,rgba(255,255,255,.06),rgba(0,0,0,.18));color:#fff6d8;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;font-family:inherit;cursor:pointer;transition:transform .12s,border-color .2s,box-shadow .2s;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+#side .sb .n{font:800 15px var(--display);line-height:1.05;text-shadow:0 1px 2px #000}
+#side .sb .o{font-size:10.5px;color:rgba(255,246,216,.75);line-height:1.1}
+#side .sb:active{transform:scale(.94)}
+#side.call .sb{border-color:#ffe08a;box-shadow:0 0 14px rgba(255,214,110,.6)}
+#side .sb.on{border-color:var(--gold2)}
+#side .sb .stk{position:absolute;left:50%;top:-6px;width:0;height:0}
+#side .sb .stk i{position:absolute;left:-15px;top:calc(-15px - var(--i)*3.5px);width:30px;height:30px;border-radius:50%;background:repeating-conic-gradient(#fff 0 9deg,#c0222f 9deg 30deg);box-shadow:0 2px 0 #5a0d14,0 3px 5px rgba(0,0,0,.5)}
+#side .sb .stk i:before{content:"";position:absolute;inset:4px;border-radius:50%;background:#c0222f;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.75)}
+#side .sb .stk b{position:absolute;left:18px;top:-24px;padding:0 6px;border-radius:8px;background:rgba(0,0,0,.8);font:800 13px var(--display);color:var(--gold2);white-space:nowrap}
+#side .sb .c{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);padding:0 6px;border-radius:8px;background:#0d3a24;border:1px solid #4fbf7f;font-size:10.5px;line-height:15px;color:#bff5d3;white-space:nowrap}
+#side .sb.win{border-color:#ffe08a;box-shadow:0 0 0 3px rgba(255,224,138,.5),0 0 26px rgba(255,214,110,.95);animation:sbWin .5s ease 3}
+#side .sb.lose{opacity:.45}
+@keyframes sbWin{50%{transform:scale(1.12)}}
+#side .sbx{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:1.5px solid rgba(255,240,200,.6);background:rgba(0,0,0,.65);color:#fff6d8;font-size:16px;padding:0;cursor:pointer}
 .sidePop{position:absolute;left:50%;top:236px;transform:translateX(-50%);z-index:41;padding:6px 18px 8px;border-radius:14px;background:rgba(0,0,0,.82);border:1.5px solid rgba(242,200,106,.7);font:900 30px var(--display);text-align:center;pointer-events:none;animation:sidePop 3.3s ease both;white-space:nowrap}
 .sidePop small{display:block;font:700 13px system-ui;color:var(--cream)}
 .sidePop.up{color:#7dffa8}.sidePop.down{color:#ff8b8b}
