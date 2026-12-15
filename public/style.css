@@ -193,3 +193,15 @@ tr.tot td { font-weight: 700; border-top: 2px solid var(--line2); }
 /* 紀錄頁：操作內容很長時換行，不要把手機畫面撐寬（撐寬會把上面的登出鈕推出畫面） */
 #ol, #cl { overflow-x: auto; }
 #ol .hint { word-break: break-all; overflow-wrap: anywhere; }
+
+/* 推薦註冊 */
+.badge.pending { color: var(--warn); border-color: rgba(224,164,58,.4); }
+.login a.link { color: var(--gold, #e0b34a); cursor: pointer; text-decoration: underline; font-size: 14px; }
+.pfx { display: flex; align-items: stretch; }
+.pfx span:empty { display: none; }
+.pfx span { display: flex; align-items: center; padding: 0 10px; border: 1px solid var(--line, rgba(128,128,128,.35)); border-right: 0; border-radius: 10px 0 0 10px; font-weight: 700; color: var(--muted, #999); background: rgba(128,128,128,.08); }
+.pfx span:not(:empty) + input { border-radius: 0 10px 10px 0; }
+.hint.ok { color: var(--ok); } .hint.err { color: var(--red2); }
+.pend-note { display: flex; align-items: center; gap: 10px; border-color: var(--warn); }
+.pend-note span { flex: 1; }
+.tab-n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 9px; background: var(--red2); color: #fff; font-size: 11px; line-height: 18px; text-align: center; font-weight: 700; }
