@@ -29,7 +29,7 @@ export async function onRequest(ctx) {
   // 遊戲（dopeslot.net）呼叫的 RGS 接口：跨網域，用 token 驗身分，錯誤用 Stake 的錯誤碼
   if (path.startsWith('/rgs/')) return rgsHandle(ctx, url, path.slice(4), method);
   // 多人牌桌伺服器（room/）呼叫的錢包接口
-  if (/^\/mp\/(sit|leave|round)$/.test(path) && method === 'POST') { try { return await mpInternal(ctx, path); } catch (e) { console.error('mp', e); return fail(String(e && e.message || e).includes('CHECK') ? '額度不足' : '系統忙碌', 500, 'server_error'); } }
+  if (/^\/mp\/(sit|leave|round|topup)$/.test(path) && method === 'POST') { try { return await mpInternal(ctx, path); } catch (e) { console.error('mp', e); return fail(String(e && e.message || e).includes('CHECK') ? '額度不足' : '系統忙碌', 500, 'server_error'); } }
   try {
     if (!env.DB) throw new HttpError('資料庫未設定', 500, 'no_db');
     if (method !== 'GET') {
@@ -2444,8 +2444,10 @@ async function dsHandle(c, req, p, b, gs, acc, eff, lg, lim) {
 // 帳的規則（Jay 12/15）：真人之間的輸贏直接轉給贏家，各層不吃；抽水＝玩家輸的錢、照占成分；跟 AI（＝大股東）的輸贏照占成分。
 //   所以每張注單多存 house（算莊家的那部分），報表的占成用 house；其餘是線跟線之間轉交，看 /api/mp-report。
 // 配桌：幣別＋幣值相同的線才同桌（Jay 12/15），pool＝'TWD:1' 這種字串。
-const MP_TIERS_TWD = { hilo: [10, 50, 100], sl: [10, 50, 100] }; // 底注（台幣基準），照線的幣值換算
+const MP_TIERS_TWD = { hilo: [10, 50, 100], sl: [50, 100, 500, 2000, 5000] }; // 射龍門 Jay 12/16：底注五桌，坐下至少 3 倍底注 // 底注（台幣基準），照線的幣值換算
 const MP_BUYIN_X = 20; // 帶入籌碼＝底注 × 20
+const MP_NOAI_TWD = { sl: [0, 0, 0, 1, 1] }; // 1＝這一桌不派系統玩家補位，只給真人玩（Jay 12/16：射龍門底注 2000、5000）
+const MP_CAPS_TWD = { sl: [0, 0, 0, 0, 0] }; // 每一桌射門上限（台幣基準，0＝最多押整個底池；Jay 12/16 定射門上限＝整個底池，先全部 0，之後要分桌上限改這裡）
 const MP_STALE = 30 * 60; // 牌桌 30 分鐘沒動靜：座位上的籌碼自動還回額度
 const mpPool = (line) => line && line.currency ? `${line.currency}:${Number(line.unit_value) > 0 ? Number(line.unit_value) : 1}` : 'TWD:1';
 const mpOpenFor = (env, line) => { const s = String(env.MP_TEST_CODES || '').toUpperCase().split(/[,\s]+/).filter(Boolean); return s.includes('*') || (!!line && !!line.code && s.includes(String(line.code).toUpperCase())); };
@@ -2464,10 +2466,11 @@ async function mpHandle(c, req, p, b, gs, acc, eff, lg, lim, line) {
   if (LIVE_GAMES_HIDDEN(gs.game_id) || (!mpOpenFor(c.env, line) && LIVE_GAMES_TEST(gs.game_id))) return rgsErr(req, 'ERR_VAL', '這款還在測試中', 400);
   if (eff !== 'active') return rgsErr(req, 'ERR_IS', eff === 'nobet' ? '帳號停押中，暫時不能下注' : '帳號狀態不允許下注', 400);
   const tiers = (MP_TIERS_TWD[lg.mp] || [10]).map((x) => (lim.v === 1 ? x : Math.max(0.1, niceNear(x / lim.v))));
+  const caps = (MP_CAPS_TWD[lg.mp] || []).map((x) => (!x ? 0 : lim.v === 1 ? x : Math.max(0.1, niceNear(x / lim.v))));
   const seat = await c.db.prepare('SELECT table_id, chips FROM mp_seats WHERE account_id = ?').bind(acc.id).first();
   const t = now();
-  const ticket = await mpSign(c.env, { a: acc.id, n: mpName(acc), g: gs.game_id, m: lg.mp, p: mpPool(line), t: tiers, bx: MP_BUYIN_X, e: t + 120 });
-  return rgsJson(req, { ok: true, ticket, ws: c.env.MP_WS || '', tiers, buyin_x: MP_BUYIN_X, balance: acc.balance, seat: seat || null, name: mpName(acc) });
+  const ticket = await mpSign(c.env, { a: acc.id, n: mpName(acc), g: gs.game_id, m: lg.mp, p: mpPool(line), t: tiers, c: caps, na: MP_NOAI_TWD[lg.mp] || [], bx: MP_BUYIN_X, e: t + 120 });
+  return rgsJson(req, { ok: true, ticket, ws: c.env.MP_WS || '', tiers, caps, no_ai: MP_NOAI_TWD[lg.mp] || [], buyin_x: MP_BUYIN_X, balance: acc.balance, seat: seat || null, name: mpName(acc) });
 }
 const LIVE_GAMES_HIDDEN = (gid) => !!(GAMES.find((g) => g.id === gid) || {}).hidden;
 const LIVE_GAMES_TEST = (gid) => !!(GAMES.find((g) => g.id === gid) || {}).test;
@@ -2502,6 +2505,22 @@ async function mpInternal(ctx, path) {
       db.prepare('INSERT INTO mp_seats (account_id, game_id, table_id, pool, chips, buyin, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(acc.id, String(b.game), String(b.table), String(b.pool || ''), buyin, buyin, t, t),
     ]);
     return json({ ok: true, chips: buyin });
+  }
+  // 補籌碼（Jay 12/16：不限帶入，額度就是籌碼）：把帳號現在可用的額度整筆搬上桌。輪到要射卻不夠、或每局開始前由牌桌呼叫；額度 0 就什麼都不做。
+  if (path === '/mp/topup') {
+    const seat = await db.prepare('SELECT * FROM mp_seats WHERE account_id = ?').bind(Number(b.acc)).first();
+    if (!seat || seat.table_id !== String(b.table)) return json({ ok: false, code: 'no_seat', message: 'player not seated' });
+    const acc = await getAccount(db, seat.account_id);
+    const add = acc ? Math.floor(acc.balance * 100) / 100 : 0;
+    if (!(add > 0) || (await effectiveStatus(db, acc)) !== 'active') return json({ ok: true, chips: seat.chips, added: 0 });
+    const r = await db.batch([
+      db.prepare('UPDATE accounts SET balance = ROUND(balance - ?, 2) WHERE id = ? AND balance >= ?').bind(add, acc.id, add),
+      db.prepare('UPDATE mp_seats SET chips = ROUND(chips + ?, 2), buyin = ROUND(buyin + ?, 2), updated_at = ? WHERE account_id = ? AND changes() > 0').bind(add, add, t, acc.id),
+    ]);
+    if (!(r[0].meta && r[0].meta.changes)) { const s2 = await db.prepare('SELECT chips FROM mp_seats WHERE account_id = ?').bind(acc.id).first(); return json({ ok: true, chips: s2 ? s2.chips : seat.chips, added: 0 }); }
+    await db.prepare(`INSERT INTO credit_log (account_id, type, amount, balance_after, operator_id, memo, created_at) VALUES (?, 'hold', ?, ${bal}, ?, ?, ?)`).bind(acc.id, -add, acc.id, acc.id, String(b.game_name || '多人遊戲') + ' 補籌碼', t).run();
+    const s2 = await db.prepare('SELECT chips FROM mp_seats WHERE account_id = ?').bind(acc.id).first();
+    return json({ ok: true, chips: s2.chips, added: add });
   }
   if (path === '/mp/leave') {
     const seat = await db.prepare('SELECT * FROM mp_seats WHERE account_id = ?').bind(Number(b.acc)).first();

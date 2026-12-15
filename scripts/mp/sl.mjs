@@ -19,7 +19,7 @@ await pa.waitForSelector('.tier'); await pa.screenshot({ path: OUT + '/01_pick.p
 ok((await pa.textContent('#cover')).includes('系統玩家補位') && (await pa.textContent('#rulesBody')).includes('系統玩家補位'), '規則有系統玩家補位的揭露');
 await pa.click('.tier >> nth=0');
 await pa.waitForSelector('.seat.me', { timeout: 10000 });
-ok(Math.abs((await A('/me')).account.balance - (balA0 - 200)) < 1e-6, '坐下帶入 200 點');
+ok((await A('/me')).account.balance === 0, '坐下額度整筆上桌（Jay 12/16 不限帶入）');
 await pa.waitForFunction(() => document.querySelectorAll('.seat').length >= 2, null, { timeout: 45000 });
 ok(!(await pa.content()).includes('電腦'), '30 秒後系統玩家補位，畫面看不出是電腦');
 
@@ -58,6 +58,7 @@ async function play(p, ms, tag) {
   }
 }
 await play(pa, 150000, 'a');
+for (let t = 0; t < 8 && maxSeats < 3; t++) await play(pa, 30000, 'a'); // 第二個系統玩家要等第一局打完才進來（底池沒清空前一局可能比較久）
 await pa.screenshot({ path: OUT + '/05_a_more_ai.png' });
 ok(shots > 0, 'A 有射門', shots);
 ok(sideClicks > 0 && sawSideRes, '旁注：押得進去、有結算結果', { sideClicks, sawSideRes });
@@ -82,7 +83,7 @@ let aiLeft = 9; for (let t = 0; t < 60 && aiLeft > 3; t++) { aiLeft = await pa.$
 const aGone = await pa.$('#cover:not(.hidden)'); console.log('A 已在選桌畫面（籌碼輸光被請離）:', !!aGone, await pa.textContent('#toast').catch(() => ''));
 if (!aGone) await pa.click('#leaveB'); await pb.context().close();
 await pa.waitForSelector('#cover:not(.hidden)', { timeout: 900000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
-for (let t = 0; t < 150; t++) { await sleep(6000); if ((await B('/me')).account.balance !== balB0 - 200) break; } // B 斷線：這一局結束後才自動離桌（節奏放慢後一局比較久）
+for (let t = 0; t < 150; t++) { await sleep(6000); if ((await B('/me')).account.balance !== 0) break; } // B 斷線：這一局結束後才自動離桌（節奏放慢後一局比較久）
 await sleep(3000);
 const balA1 = (await A('/me')).account.balance, balB1 = (await B('/me')).account.balance;
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
@@ -93,12 +94,16 @@ ok(Math.abs(balA1 - (balA0 + net(bA))) < 0.01, 'A 額度＝原本＋每局輸贏
 ok(Math.abs(balB1 - (balB0 + net(bB))) < 0.01, 'B 額度＝原本＋每局輸贏', { balB1, balB0, net: net(bB) });
 const rep = await boss(`/mp-report?from=${today}&to=${today}`);
 ok(rep.ok && rep.ai.some((x) => x.game_id === 'mp-shelongmen'), 'AI 輸贏報表有射龍門', rep.ai);
-ok(Math.abs(rep.xfer.reduce((t, x) => t + x.pay, 0)) < 0.05, '股東間互付加總為 0', rep.xfer);
 // 每一局：真人輸的總額（放進去－拿回來）＝抽水＋AI 贏的（錢不會憑空多或少）
 const q = (sql) => JSON.parse(execSync(`npx wrangler d1 execute hocity-credit --local --json --command "${sql}"`, { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'ignore'] }).toString())[0].results;
-const rounds = q("SELECT substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1) r, SUM(b.stake-b.payout) loss, SUM(b.house) house, (SELECT net FROM mp_ai_log l WHERE l.round_id = substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1)) ai FROM bets b WHERE b.game_id='mp-shelongmen' GROUP BY r");
-const bad = rounds.filter((x) => Math.abs(x.loss - x.house) > 0.05);
-ok(rounds.length >= 2 && !bad.length, `每局真人輸的＝抽水＋AI 輸贏（${rounds.length} 局）`, bad.slice(0, 3));
+const rounds = q("SELECT substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1) r, SUM(b.stake-b.payout) loss, SUM(b.house) house, MAX(json_extract(b.result,'$.carry_in')) ci, MAX(json_extract(b.result,'$.carry_out')) co FROM bets b WHERE b.game_id='mp-shelongmen' GROUP BY r");
+// 中途離桌的人另外記一筆（round_id 後面多 L＋座位），併回同一局；底池滾存：這一局多出去的＝滾出去的－滾進來的
+const byBase = {}; for (const x of rounds) { const k = x.r.replace(/L[0-9a-f]+$/, ''); const o = byBase[k] || (byBase[k] = { r: k, loss: 0, house: 0, ci: 0, co: 0 }); o.loss += x.loss; o.house += x.house; o.ci = Math.max(o.ci, x.ci || 0); o.co = Math.max(o.co, x.co || 0); }
+const bad = Object.values(byBase).filter((x) => Math.abs(x.loss - x.house - x.co + x.ci) > 0.05);
+ok(rounds.length >= 2 && !bad.length, `每局真人輸的＝抽水＋AI 輸贏＋滾到下一局的底池（${Object.keys(byBase).length} 局）`, bad.slice(0, 3));
+// 股東間互付：真人互相轉的錢加總＝還留在桌上、滾到下一局的底池（底池被射走後就回到 0）
+const carryLeft = Object.values(byBase).reduce((t, x) => t + x.co - x.ci, 0);
+ok(Math.abs(rep.xfer.reduce((t, x) => t + x.pay, 0) - carryLeft) < 0.05, '股東間互付加總＝還留在桌上的底池', { xfer: rep.xfer, carryLeft });
 const dr = rep.days.find((x) => x.game_id === 'mp-shelongmen' && x.day === today);
 const sums = q("SELECT SUM(stake) st, SUM(payout) po, SUM(json_extract(detail,'$.rake')) rk FROM bets WHERE game_id='mp-shelongmen'")[0];
 const aiSum = q("SELECT SUM(net) n FROM mp_ai_log WHERE game_id='mp-shelongmen'")[0].n || 0;

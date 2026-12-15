@@ -32,7 +32,7 @@ export function createLocalTable(ante, buyin, onState, onNote) {
           third: st.phase === 'reveal' || (st.phase === 'squeeze' && c.act && c.act.bet) ? c.third : null, peel: null, res: st.phase === 'reveal' ? c.res : null, delta: st.phase === 'reveal' && c.delta != null ? c.delta / 100 : null } : null,
         nets: Object.fromEntries(h.order.map((k) => { const p = h.parts[k]; return [k, (p.out - p.rake - p.inn) / 100]; })) };
     }
-    return { t: 'state', now: Date.now(), game: 'sl', ante: st.ante, phase: st.phase, phaseEnd: st.phaseEnd, round: st.round, rake: SL.rakePct,
+    return { t: 'state', now: Date.now(), game: 'sl', ante: st.ante, carry: (st.carryC || 0) / 100, phase: st.phase, phaseEnd: st.phaseEnd, round: st.round, rake: SL.rakePct,
       seats: st.seats.map((x) => ({ id: x.sid, name: x.name, chips: x.chips, away: false, me: !!x.me, leaving: false })), last: st.last, hand };
   }
   const emit = () => onState(view());
@@ -55,7 +55,8 @@ export function createLocalTable(ante, buyin, onState, onNote) {
     st.round += 1;
     const k = st.round % parts.length, order = [...parts.slice(k), ...parts.slice(0, k)].map((x) => x.sid);
     for (const x of parts) x.chips = r2(x.chips - ante);
-    st.h = { order, pot: anteC * parts.length, lap: 1, idx: -1, cur: null, sideNext: {}, parts: Object.fromEntries(order.map((s) => [s, { inn: anteC, out: 0, rake: 0, sIn: 0, sOut: 0 }])) };
+    const carry = st.carryC || 0; st.carryC = 0; // 上一局留下的底池滾進來（跟正式版一樣）
+    st.h = { order, pot: anteC * parts.length + carry, lap: 1, idx: -1, cur: null, sideNext: {}, parts: Object.fromEntries(order.map((s) => [s, { inn: anteC, out: 0, rake: 0, sIn: 0, sOut: 0 }])) };
     nextTurn();
   }
   function nextTurn() {
@@ -99,10 +100,9 @@ export function createLocalTable(ante, buyin, onState, onNote) {
       const o = c.sideRes[sid] || (c.sideRes[sid] = { stake: 0, pay: 0, items: [] }); o.stake += r.stake; o.pay += r.pay; o.items.push(...r.items); h.parts[sid].sIn += r.stake; h.parts[sid].sOut += r.pay; seat(sid).chips = r2(seat(sid).chips + r.pay / 100); }
   }
   function endHand() {
-    const h = st.h, refund = h.pot;
+    const h = st.h, carry = h.pot; st.carryC = carry; // 沒射完的底池留在桌上，滾進下一局（跟正式版一樣，不退）
     for (const [sid, bets] of Object.entries(h.sideNext)) { const back = Object.values(bets).reduce((a, b) => a + b, 0); if (back && seat(sid)) seat(sid).chips = r2(seat(sid).chips + back / 100); }
-    if (refund > 0) { const n = h.order.length, each = Math.floor(refund / n), rem = refund - each * n; h.order.forEach((s, i) => { const sh = each + (i < rem ? 1 : 0); h.parts[s].out += sh; seat(s).chips = r2(seat(s).chips + sh / 100); }); }
-    st.last = { round: st.round, sl: true, refund: refund / 100, laps: Math.min(h.lap, SL.maxLaps), nets: h.order.map((s) => { const p = h.parts[s]; return { id: s, net: r2((p.out + p.sOut - p.rake - p.inn - p.sIn) / 100), side: r2((p.sOut - p.sIn) / 100) }; }) };
+    st.last = { round: st.round, sl: true, refund: 0, carry: carry / 100, laps: Math.min(h.lap, SL.maxLaps), nets: h.order.map((s) => { const p = h.parts[s]; return { id: s, net: r2((p.out + p.sOut - p.rake - p.inn - p.sIn) / 100), side: r2((p.sOut - p.sIn) / 100) }; }) };
     st.h = null; st.phase = 'show'; st.phaseEnd = Date.now() + SL.showMs;
   }
   function step() {
