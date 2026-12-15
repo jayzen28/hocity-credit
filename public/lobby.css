@@ -58,7 +58,7 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
 
 /* ---- 分類列＋搜尋（往下捲會黏在上面） ---- */
 .lby-bar { position: sticky; top: var(--lb-top, 52px); z-index: 4; display: flex; gap: 10px; align-items: center; margin: 0 -14px 6px; padding: 8px 14px;
-  background: linear-gradient(180deg, var(--bg) 75%, transparent); }
+  background: var(--bg); box-shadow: 0 10px 16px -12px rgba(0,0,0,.55); }
 .lby-tabs { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent); mask-image: linear-gradient(90deg, #000 90%, transparent); padding-right: 24px; }
 .lby-tabs::-webkit-scrollbar { display: none; }
 .lby-tabs button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 99px; cursor: pointer; white-space: nowrap;
@@ -124,19 +124,22 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
 .lby-hero.sk { box-shadow: none; margin-bottom: 18px; }
 @keyframes lbSk { to { background-position: -200% 0; } }
 
-/* 手機小螢幕 */
-@media (max-width: 520px) {
-  .lby-hero { height: 210px; border-radius: 18px; }
-  .hs-txt { left: 14px; right: 42%; bottom: 16px; }
-  .hs-txt h2 { font-size: 21px; }
-  .hs-txt p { font-size: 12px; margin-bottom: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 手機小螢幕：封面卡完整放在輪播框裡（不斜放、不出框），圓點放右下，標題一行 */
+@media (max-width: 600px) {
+  .lby-hero { height: 200px; border-radius: 18px; }
+  .hs-txt { left: 14px; right: auto; width: calc(52% - 14px); bottom: auto; top: 50%; transform: translateY(-50%); }
+  .hs-eye { font-size: 10px; padding: 2px 8px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hs-txt h2 { font-size: 20px; margin: 8px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .5px; }
+  .hs-txt p { font-size: 12px; margin-bottom: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .hs-go { padding: 8px 14px 8px 11px; font-size: 13px; }
-  .hs-card { right: -9%; width: 50%; border-radius: 12px; }
-  .hs-dots { left: 14px; top: 14px; }
+  .hs-card { right: 12px; width: 44%; max-width: none; border-radius: 12px; transform: translateY(-50%); }
+  .hs.on .hs-card { animation: none; }
+  .hs-dots { left: auto; right: 14px; top: auto; bottom: 10px; }
+  .hs-dots button { width: 6px; height: 6px; }
+  .hs-dots button.on { width: 16px; }
   .w-v { font-size: 24px; }
   .lt-cap b { font-size: 13px; }
 }
-
 /* 電腦版 */
 @media (min-width: 960px) {
   .lby { padding-top: 20px; }
@@ -159,3 +162,4 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
   .lby-rail { grid-auto-columns: calc((100% - 80px) / 6); }
 }
 @media (prefers-reduced-motion: reduce) { .lby *, .lby *::before, .lby *::after { animation: none !important; transition: none !important; } }
+@media (max-width: 360px) { .hs-txt h2 { font-size: 18px; } .hs-card { width: 42%; } }
