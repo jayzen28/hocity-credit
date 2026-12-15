@@ -650,7 +650,7 @@ async function lobbyFor(db, acc, env) {
     eff_status: await effectiveStatus(db, acc),
     line: lineForViewer(acc, line), // 大廳是能下注帳號看到的畫面：不帶幣別
     cats: LOBBY_CATS,
-    games: GAMES.filter((g) => !g.test || mpOpenFor(env, line)).map((g) => ({ id: g.id, cat: g.cat, also: g.also || [], name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: live(g), maint: live(g) && gameOff(sw, g.id) })),
+    games: GAMES.filter((g) => !g.hidden && (!g.test || mpOpenFor(env, line))).map((g) => ({ id: g.id, cat: g.cat, also: g.also || [], name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: live(g), maint: live(g) && gameOff(sw, g.id) })),
     demo_maint: gameOff(sw, 'demo-slot'),
   };
 }
@@ -1416,7 +1416,7 @@ route('POST', '/game/launch', async (ctx) => {
   if (!canBet(me.level)) throw new HttpError(LEVELS[me.level] + '帳號不能下注', 403);
   const b = await readJson(ctx.request);
   const g = GAMES.find((x) => x.id === b.game_id);
-  if (!g) throw new HttpError('找不到這款遊戲', 404);
+  if (!g || g.hidden) throw new HttpError('找不到這款遊戲', 404); // hidden＝Jay 12/15 先從信用盤大廳拿掉（連線比大小、射龍門）
   if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
   if (g.test && !mpOpenFor(ctx.env, await lineInfo(ctx.db, me))) throw new HttpError(`${g.name} 還在測試中`, 400, 'not_live');
   if (gameOff(await gameSwitches(ctx.db), g.id)) throw new HttpError(MAINT_MSG(LIVE_GAMES[g.id].name), 503, 'maintenance');
@@ -2460,7 +2460,7 @@ const mpName = (acc) => { const n = String(acc.nickname || acc.username || ''); 
 
 async function mpHandle(c, req, p, b, gs, acc, eff, lg, lim, line) {
   if (p !== '/mp/ticket') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
-  if (!mpOpenFor(c.env, line) && LIVE_GAMES_TEST(gs.game_id)) return rgsErr(req, 'ERR_VAL', '這款還在測試中', 400);
+  if (LIVE_GAMES_HIDDEN(gs.game_id) || (!mpOpenFor(c.env, line) && LIVE_GAMES_TEST(gs.game_id))) return rgsErr(req, 'ERR_VAL', '這款還在測試中', 400);
   if (eff !== 'active') return rgsErr(req, 'ERR_IS', eff === 'nobet' ? '帳號停押中，暫時不能下注' : '帳號狀態不允許下注', 400);
   const tiers = (MP_TIERS_TWD[lg.mp] || [10]).map((x) => (lim.v === 1 ? x : Math.max(0.1, niceNear(x / lim.v))));
   const seat = await c.db.prepare('SELECT table_id, chips FROM mp_seats WHERE account_id = ?').bind(acc.id).first();
@@ -2468,6 +2468,7 @@ async function mpHandle(c, req, p, b, gs, acc, eff, lg, lim, line) {
   const ticket = await mpSign(c.env, { a: acc.id, n: mpName(acc), g: gs.game_id, m: lg.mp, p: mpPool(line), t: tiers, bx: MP_BUYIN_X, e: t + 120 });
   return rgsJson(req, { ok: true, ticket, ws: c.env.MP_WS || '', tiers, buyin_x: MP_BUYIN_X, balance: acc.balance, seat: seat || null, name: mpName(acc) });
 }
+const LIVE_GAMES_HIDDEN = (gid) => !!(GAMES.find((g) => g.id === gid) || {}).hidden;
 const LIVE_GAMES_TEST = (gid) => !!(GAMES.find((g) => g.id === gid) || {}).test;
 
 // 牌桌伺服器呼叫的接口（帶 x-mp-key）
