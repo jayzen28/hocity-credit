@@ -94,7 +94,8 @@ let heroTimer = null;
 export function bindLobby(root, { onPlay, onRefresh }) {
   const lby = root.querySelector('.lby'); if (!lby) return;
   // 分類列黏在上方列下面（預覽模式上面還多一條）
-  const setTop = () => { const t = document.querySelector('.top'); if (t) lby.style.setProperty('--lb-top', Math.round(t.offsetTop + t.offsetHeight) + 'px'); };
+  // 不能用 offsetTop：上方列是 sticky，頁面捲動過再重畫時 offsetTop 會變成捲動距離，分類列就會黏在畫面中間
+  const setTop = () => { const t = document.querySelector('.top'); if (t) lby.style.setProperty('--lb-top', Math.max(0, Math.round(t.getBoundingClientRect().bottom)) + 'px'); };
   setTop(); addEventListener('resize', setTop);
   // 進遊戲
   lby.addEventListener('click', (e) => {

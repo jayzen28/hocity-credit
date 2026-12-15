@@ -1,6 +1,6 @@
 // 豪彩城 信用版 前端（單頁，手機＋電腦版）
 import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=12';
-import * as LB from '/lobby.js?v=1';
+import * as LB from '/lobby.js?v=2';
 document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
