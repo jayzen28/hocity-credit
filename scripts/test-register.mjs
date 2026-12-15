@@ -66,8 +66,12 @@ r = await mc('/account/' + fId + '/reject', {}); ok(r.ok, 'reject');
 r = await fc('/login', { username: f1, password: 'Pass1234' }); ok(!r.ok && r.code === 'bad_login', 'deleted after reject ' + JSON.stringify(r));
 r = await pub2('/register', { ref: mUser, username: f1, password: 'Pass1234' }); ok(r.ok, 'name reusable after reject');
 // rate limit per IP: pub2 has done 2 registrations; third ok, fourth blocked
-r = await pub2('/register', { ref: mUser, username: 'z' + rnd(), password: 'Pass1234' }); ok(r.ok, '3rd reg ok');
-r = await pub2('/register', { ref: mUser, username: 'z' + rnd(), password: 'Pass1234' }); ok(!r.ok && r.code === 'too_many', 'ip limit ' + JSON.stringify(r));
+// 每個推薦人最多 10 個待審核：用不同 IP 灌到 10 個，第 11 個擋
+for (let i = 0; i < 9; i++) { r = await client('5.6.' + i + '.' + Math.floor(Math.random() * 250))('/register', { ref: mUser, username: 'z' + rnd() + i, password: 'Pass1234' }); ok(r.ok, 'pending #' + (i + 2) + ' ' + JSON.stringify(r)); }
+r = await client('5.6.99.' + Math.floor(Math.random() * 250))('/register', { ref: mUser, username: 'z' + rnd(), password: 'Pass1234' }); ok(!r.ok && /待審核的人太多/.test(r.message), 'pending cap 10 ' + JSON.stringify(r));
+// 同 IP 一小時 10 個：換一個推薦人（代理）繼續用 pub2 註冊，pub2 已經 2 個，再 8 個 OK、第 11 個擋
+for (let i = 0; i < 8; i++) { r = await pub2('/register', { ref: ag, username: 'y' + rnd() + i, password: 'Pass1234' }); ok(r.ok, 'ip reg #' + (i + 3) + ' ' + JSON.stringify(r)); }
+r = await pub2('/register', { ref: ag, username: 'y' + rnd(), password: 'Pass1234' }); ok(!r.ok && r.code === 'too_many', 'ip limit ' + JSON.stringify(r));
 // ref enumeration guard
 const pub3 = client('5.5.7.' + Math.floor(Math.random() * 250));
 for (let i = 0; i < 10; i++) await pub3('/register/ref?u=nope' + i);

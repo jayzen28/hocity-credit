@@ -295,8 +295,8 @@ function checkPassword(p) {
 // 首頁可以用推薦帳號自己註冊：代理推薦的變會員、會員推薦的變好友（好友不能推薦）。
 // 新帳號狀態是「待審核」，推薦人或任何上線按通過才能登入；額度一律 0，上線撥了才能玩。帳號自動加上這條線的代號開頭。
 const canRefer = (level) => level === LV.AGENT || level === LV.MEMBER;
-const REG_MAX_PER_IP = 3;      // 同一個 IP 一小時內最多註冊幾個
-const REG_MAX_PENDING = 20;    // 一個推薦人底下最多幾個待審核
+const REG_MAX_PER_IP = 10;     // 同一個 IP 一小時內最多註冊幾個（Jay 12/15）
+const REG_MAX_PENDING = 10;    // 一個推薦人底下最多幾個待審核（Jay 12/15）
 async function guardHit(db, key, max, msg) {
   const row = await db.prepare('SELECT count, until FROM login_fail WHERE key = ?').bind(key).first();
   if (row && row.count >= max && row.until > now()) throw new HttpError(msg, 429, 'too_many');
