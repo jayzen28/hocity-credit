@@ -7,7 +7,7 @@ const LOCAL = !SID || q.get('demo') === '1';
 const DEMO_TIERS = [10, 50, 100], DEMO_BX = 20, DEMO_START = 10000;
 // 牌桌背景（荷官）用官網賭場桌遊同一組，每小時換一位
 const CASINO = /dopeslot/.test(location.hostname) || location.port === '8090' ? '../casino/' : 'https://dopeslot.net/casino/';
-const SCENES = ['pony', 'yumi', 'red', 'bob', 'bun', 'silver', 'curl', 'kira', 'yura'].map((n) => `${CASINO}scenes/card_${n}.jpg?v=1127s`);
+const SCENES = ['pony', 'yumi', 'red', 'bob', 'bun', 'silver', 'curl', 'kira', 'yura'].map((n) => `${CASINO}scenes/card_${n}.jpg?v=${n === 'bun' || n === 'silver' ? '1215h' : '1127s'}`); // bun、silver 12/15 修手指換圖
 const BGM = `${CASINO}assets/bgm_vip.mp3?v=1`;
 const AV = Array.from({ length: 16 }, (_, i) => new URL(`./av/a${String(i + 1).padStart(2, '0')}.webp?v=2`, import.meta.url).href);
 
