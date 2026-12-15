@@ -17,15 +17,16 @@ const sfx = Date.now().toString(36).slice(-4);
 let boss = await loginAs('jay', 'Boss12345', 'Boss12345x'); if (!(await boss('/me')).ok) boss = await loginAs('jay', 'Boss12345x');
 let code, r;
 for (let i = 0; i < 40; i++) { code = 'w' + Math.random().toString(36).slice(2, 3).replace(/[^a-z0-9]/, 'z'); r = await boss('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(1), credit: 30000, unit_value: 1, code, currency: 'TWD', ip_lock: false }); if (r.ok) break; }
+const SH = r.id;
 const sh = await loginAs(code + 'sh' + sfx, 'Pass1234', 'Pass12345');
-await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(0.8), credit: 20000 });
+const gr = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(0.8), credit: 20000 });
 const ge = await loginAs(code + 'ge' + sfx, 'Pass1234', 'Pass12345');
 const ar = await ge('/account', { username: code + 'ag' + sfx, password: 'Pass1234', share_pct: 30, rates: rates(0.5), credit: 8000 });
 const ag = await loginAs(code + 'ag' + sfx, 'Pass1234', 'Pass12345');
 const mr = await ag('/account', { username: code + 'me' + sfx, password: 'Pass1234', rates: rates(0.3), credit: 3000 });
 const me = await loginAs(code + 'me' + sfx, 'Pass1234', 'Pass12345');
 ok(ar.ok && mr.ok, '開好 股東(1%)→總代(0.8%)→代理(0.5%)→會員(0.3%)', [ar, mr]);
-const AG = ar.id, ME = mr.id;
+const AG = ar.id, ME = mr.id, GE = gr.id;
 // 下注：代理 2 注、會員 5 注（測試老虎機、每注 100），再把時間改到不同天
 const spin = async (c, n, stake) => { for (let i = 0; i < n; i++) { const s = await c('/game/demo-slot/spin', { stake }); if (!s.ok) throw new Error(JSON.stringify(s)); } };
 await spin(ag, 2, 100); await spin(me, 5, 100);
@@ -43,16 +44,23 @@ await ag(`/account/${ME}/settings`, { rates: rates(0.1) });
 sql(`INSERT INTO kv (k, v) VALUES ('rebate_upto', '${dN(4)}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
 sql(`INSERT INTO kv (k, v) VALUES ('rebate_lock', '0') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
 const bal = (id) => sql(`SELECT balance FROM accounts WHERE id = ${id}`)[0][0];
-const b0 = { ag: bal(AG), me: bal(ME) };
+const b0 = { ag: bal(AG), me: bal(ME), ge: bal(GE), sh: bal(SH) };
 
 // 1) 今天 11:59：只能發到前天
 ok((await ag('/rebate/run', { now: at(today, 11, 59) })).code === 'forbidden', '只有大股東能手動發');
 let run = await boss('/rebate/run', { now: at(today, 11, 59) });
 ok(run.ok && run.due === dN(2) && run.days.map((d) => d.day).join(',') === [dN(3), dN(2)].join(','), '中午 12 點前：發 3 天前和前天，昨天還不發', run);
-let b1 = { ag: bal(AG), me: bal(ME) };
-ok(r2(b1.ag - b0.ag) === 1 && r2(b1.me - b0.me) === 0.6, '代理收到 200×0.5%＝1；會員收到 200×0.3%＝0.6（照下注當時的 %，不是後來改的 0.1%）', { ag: b1.ag - b0.ag, me: b1.me - b0.me });
-const pay = sql(`SELECT day, account_id, stake, amount FROM rebate_pay WHERE account_id IN (${AG}, ${ME}) ORDER BY day, account_id`);
-ok(JSON.stringify(pay) === JSON.stringify([[dN(3), AG, 200, 1], [dN(3), ME, 100, 0.3], [dN(2), ME, 100, 0.3]].sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]))), '每人每天一筆發放紀錄', pay);
+let b1 = { ag: bal(AG), me: bal(ME), ge: bal(GE), sh: bal(SH) };
+// 代理自己 200×0.5%＝1，加會員 200×(0.5−0.3)%＝0.4；會員 200×0.3%＝0.6（照下注當時的 %，不是後來改的 0.1%）
+// 總代 (0.8−0.5)%×(代理 200＋會員 200)＝1.2；股東 (1−0.8)%×400＝0.8
+const dd = (k) => r2(b1[k] - b0[k]);
+ok(dd('ag') === 1.4 && dd('me') === 0.6 && dd('ge') === 1.2 && dd('sh') === 0.8, '下注的人拿自己的 %，每層上線拿退水差', { ag: dd('ag'), me: dd('me'), ge: dd('ge'), sh: dd('sh') });
+ok(r2(dd('ag') + dd('me') + dd('ge') + dd('sh')) === 4, '整條線加起來＝股東的 1%（400 點流水→4 點）');
+const pay = sql(`SELECT day, account_id, stake, amount FROM rebate_pay WHERE account_id IN (${SH}, ${GE}, ${AG}, ${ME}) ORDER BY day, account_id`);
+const want = [[dN(3), SH, 300, 0.6], [dN(3), GE, 300, 0.9], [dN(3), AG, 300, 1.2], [dN(3), ME, 100, 0.3], [dN(2), SH, 100, 0.2], [dN(2), GE, 100, 0.3], [dN(2), AG, 100, 0.2], [dN(2), ME, 100, 0.3]].sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+ok(JSON.stringify(pay) === JSON.stringify(want), '每人每天一筆發放紀錄', pay);
+const agMemo = sql(`SELECT memo FROM credit_log WHERE account_id = ${AG} AND type = 'rebate' ORDER BY id LIMIT 1`)[0][0];
+ok(agMemo.includes('自己下注 200') && agMemo.includes('下線下注 100'), '代理的備註分自己下注、下線下注', agMemo);
 
 // 2) 再跑一次：沒有東西要發
 run = await boss('/rebate/run', { now: at(today, 11, 59) });
@@ -61,7 +69,7 @@ ok(run.ok && run.days.length === 0 && bal(AG) === b1.ag && bal(ME) === b1.me, '�
 // 3) 12:01：發昨天
 run = await boss('/rebate/run', { now: at(today, 12, 1) });
 const b2 = { ag: bal(AG), me: bal(ME) };
-ok(run.ok && run.days.length === 1 && run.days[0].day === dN(1) && r2(b2.me - b1.me) === 0.6 && b2.ag === b1.ag, '中午 12 點後：發昨天（會員昨天 2 注 → 0.6），今天的不發', { run, d: b2.me - b1.me });
+ok(run.ok && run.days.length === 1 && run.days[0].day === dN(1) && r2(b2.me - b1.me) === 0.6 && r2(b2.ag - b1.ag) === 0.4, '中午 12 點後：發昨天（會員昨天 2 注 → 會員 0.6、代理 0.4），今天的不發', { run, d: b2.me - b1.me, a: b2.ag - b1.ag });
 
 // 4) 有人把 rebate_upto 往回撥（或兩台同時發）：主鍵擋住，不會重發
 sql(`UPDATE kv SET v = '${dN(4)}' WHERE k = 'rebate_upto'`);
