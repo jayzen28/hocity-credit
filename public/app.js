@@ -1,5 +1,6 @@
 // 豪彩城 信用版 前端（單頁，手機＋電腦版）
 import { summary, detailHtml, DETAIL_CSS } from '/betdetail.js?v=12';
+import * as LB from '/lobby.js?v=1';
 document.head.insertAdjacentHTML('beforeend', `<style>${DETAIL_CSS}</style>`);
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
@@ -460,7 +461,7 @@ async function viewNew() {
 // ---------- 遊戲大廳／前台預覽 ----------
 async function viewGame() {
   const v = document.getElementById('view');
-  v.innerHTML = '<div class="center muted">載入中…</div>';
+  v.innerHTML = LB.lobbySkeleton();
   try { const d = await api('/lobby'); v.innerHTML = lobbyHtml(d); bindLobby(v); } catch (e) { v.innerHTML = `<div class="center">${esc(e.message)}</div>`; }
 }
 
@@ -480,41 +481,25 @@ function renderLobby(d) {
   bindLobby($app);
 }
 
-function lobbyHtml(d) {
-  const line = d.line; S.lobbyLine = line;
-  return `
-    <div class="card stats">
-      <div class="stat"><div class="k">可用額度</div><div class="v num" id="lobbyBal">${fmt(d.account.balance)}</div><div class="hint">${money(d.account.balance, line)}</div></div>
-      ${line && line.currency ? `<div class="stat"><div class="k">幣別</div><div class="v" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'}</div></div>` : ''}
-    </div>
-    ${d.eff_status === 'nobet' ? '<div class="card" style="border-color:var(--warn)">帳號停押中，暫時不能下注。</div>' : ''}
-    ${d.cats.map((c, i) => {
-      const gs = d.games.filter((g) => g.cat === i || (g.also || []).includes(i));
-      if (!gs.length) return '';
-      return `<h2>${esc(c)}</h2><div class="games">${gs.map((g) => `
-        <button class="game ${g.live && !g.maint ? '' : 'soon'}" data-game="${esc(g.id)}"${g.maint ? ' data-maint="1"' : ''} style="background-color:${esc(g.color)}">
-          <img src="${esc(g.tile)}" alt="" loading="lazy" onerror="this.remove()">${g.art ? `<img class="gart" src="${esc(g.art)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
-          ${g.tag ? `<span class="gtag ${esc(g.tag)}">${g.tag === 'hot' ? '熱門' : '新'}</span>` : ''}${g.maint ? '<span class="gsoon">維護中</span>' : g.live ? '' : '<span class="gsoon">接線中</span>'}
-          <span class="gname">${esc(g.name)}</span>
-        </button>`).join('')}</div>`;
-    }).join('')}`;
-}
+function lobbyHtml(d) { S.lobbyLine = d.line; return LB.lobbyHtml(d, { fmt, money }); }
 function bindLobby(root) {
-  // 進遊戲：開新分頁（/play 是自家網域的遊戲頁，憑證不會出現在網址列）。同一款再點一次會回到同一個分頁。
-  root.querySelectorAll('[data-game]').forEach((b) => b.onclick = () => {
-    if (S.preview) return toast('預覽模式不能進遊戲', true);
-    if (b.dataset.maint) return toast('這款遊戲維護中，請稍後再來');
-    if (b.classList.contains('soon')) return toast('這款還在接錢包，請先玩其他遊戲');
-    const url = '/play?g=' + encodeURIComponent(b.dataset.game);
-    const w = window.open(url, 'hcgame-' + b.dataset.game);
-    if (w) { try { w.focus(); } catch {} } else location.href = url + '&s=1'; // 瀏覽器擋新分頁時，改在原頁開
+  LB.bindLobby(root, {
+    // 進遊戲：開新分頁（/play 是自家網域的遊戲頁，憑證不會出現在網址列）。同一款再點一次會回到同一個分頁。
+    onPlay: (id, b) => {
+      if (S.preview) { toast('預覽模式不能進遊戲', true); return false; }
+      if (b.dataset.maint) { toast('這款遊戲維護中，請稍後再來'); return false; }
+      if (b.classList.contains('off')) { toast('這款還在接錢包，請先玩其他遊戲'); return false; }
+      const url = '/play?g=' + encodeURIComponent(id);
+      const w = window.open(url, 'hcgame-' + id);
+      if (w) { try { w.focus(); } catch {} } else location.href = url + '&s=1'; // 瀏覽器擋新分頁時，改在原頁開
+    },
+    onRefresh: async () => { lastSync = 0; await syncBalance(true); },
   });
-  root.querySelectorAll('[data-demo]').forEach((b) => b.onclick = () => b.dataset.maint ? toast('這款遊戲維護中，請稍後再來') : S.preview ? toast('預覽模式不能下注', true) : openDemoSlot());
 }
 // 從遊戲分頁切回來時，把額度更新成最新的
 let lastSync = 0;
-async function syncBalance() {
-  if (document.visibilityState !== 'visible' || !S.me || S.preview || Date.now() - lastSync < 1500) return;
+async function syncBalance(force) {
+  if ((force !== true && document.visibilityState !== 'visible') || !S.me || S.preview || Date.now() - lastSync < 1500) return;
   lastSync = Date.now();
   try {
     await refreshMe();
