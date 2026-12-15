@@ -16,7 +16,7 @@ const errs = [];
 const pa = await mk(); pa.on('pageerror', (e) => errs.push(String(e)));
 await pa.goto(la.url.replace(/^https?:\/\/[^/]+/, BASE));
 await pa.waitForSelector('.tier'); await pa.screenshot({ path: OUT + '/01_pick.png' });
-ok((await pa.textContent('#pick')).includes('系統玩家補位'), '規則有系統玩家補位的揭露');
+ok((await pa.textContent('#cover')).includes('系統玩家補位') && (await pa.textContent('#rulesBody')).includes('系統玩家補位'), '規則有系統玩家補位的揭露');
 await pa.click('.tier >> nth=0');
 await pa.waitForSelector('.seat.me', { timeout: 10000 });
 ok(Math.abs((await A('/me')).account.balance - (balA0 - 200)) < 1e-6, '坐下帶入 200 點');
@@ -24,17 +24,29 @@ await pa.waitForFunction(() => document.querySelectorAll('.seat').length >= 2, n
 ok(!(await pa.content()).includes('電腦'), '30 秒後系統玩家補位，畫面看不出是電腦');
 
 // 自動玩：輪到就隨機選金額，七成射、三成不射
-let shots = 0, maxSeats = 0, sawPanel = false, sawReveal = false;
+let shots = 0, maxSeats = 0, sawPanel = false, sawReveal = false, peeled = 0, synced = 0, watcher = null;
 async function play(p, ms, tag) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     maxSeats = Math.max(maxSeats, await p.$$eval('.seat', (e) => e.length).catch(() => 0));
-    const act = await p.$('#act:not(.hidden)');
+    const act = await p.$('#act.on');
     if (act) {
       if (!sawPanel) { sawPanel = true; await p.screenshot({ path: `${OUT}/03_${tag}_turn.png` }); }
-      const qs = await p.$$('#act .quick button'); if (qs.length) await qs[Math.floor(Math.random() * qs.length)].click().catch(() => {});
-      const shoot = await p.$$('#act .btn.shoot');
-      if (shoot.length && Math.random() < 0.7) { await shoot[Math.floor(Math.random() * shoot.length)].click().catch(() => {}); shots++; }
+      const qs = await p.$$('#act .q'); if (qs.length) await qs[Math.floor(Math.random() * qs.length)].click().catch(() => {});
+      const shoot = await p.$$('#act #bshoot, #act [data-side]');
+      if (shoot.length && Math.random() < 0.7) {
+        await shoot[Math.floor(Math.random() * shoot.length)].click().catch(() => {}); shots++;
+        // 咪牌：拖一半看同桌有沒有同步，再隨機：拖到翻開／按開牌／放著等時間到
+        await p.waitForSelector('#sqz.on:not(.watch)', { timeout: 4000 }).catch(() => {});
+        const cw = await p.$('#sqz:not(.watch) .cw'); const bx = cw && await cw.boundingBox();
+        if (bx) {
+          await p.mouse.move(bx.x + bx.width - 4, bx.y + bx.height - 4); await p.mouse.down(); await p.mouse.move(bx.x + bx.width * 0.7, bx.y + bx.height * 0.72, { steps: 6 }); await sleep(500); peeled++;
+          if (watcher) { const cpth = await watcher.$eval('#sqz.watch .fc2', (e) => e.style.clipPath).catch(() => ''); if (cpth && cpth !== 'polygon(0px 0px, 0px 0px, 0px 0px)' && cpth.includes('polygon')) synced++; }
+          const r = Math.random();
+          if (r < 0.4) { await p.mouse.move(bx.x + bx.width * 0.05, bx.y + bx.height * 0.1, { steps: 6 }); await p.mouse.up(); }
+          else { await p.mouse.up(); if (r < 0.7) await p.click('#sqz .tm button').catch(() => {}); }
+        }
+      }
       else await p.click('#bpass').catch(() => {});
       await sleep(400);
       if (!sawReveal) { await sleep(500); sawReveal = true; await p.screenshot({ path: `${OUT}/04_${tag}_reveal.png` }); }
@@ -53,14 +65,18 @@ const pb = await mk(); pb.on('pageerror', (e) => errs.push(String(e)));
 await pb.goto(lb.url.replace(/^https?:\/\/[^/]+/, BASE)); await pb.waitForSelector('.tier'); await pb.click('.tier >> nth=0');
 await pb.waitForSelector('.seat.me', { timeout: 10000 });
 const nB = await pb.$$eval('.seat', (e) => e.length); ok(nB >= 2, 'B 坐進同一桌', nB);
-sawPanel = false; sawReveal = false;
-await Promise.all([play(pa, 120000, 'a2'), play(pb, 120000, 'b')]);
+sawPanel = false; sawReveal = false; watcher = pb;
+await Promise.all([play(pa, 120000, 'a2'), play(pb, 0, 'b')]);
+watcher = null;
+await Promise.all([play(pa, 60000, 'a3'), play(pb, 60000, 'b2')]);
+ok(peeled > 0, '咪牌：可以拖著掀牌', peeled);
+ok(synced > 0, '咪牌：同桌的人同步看到掀牌', { synced, peeled });
 await pb.screenshot({ path: OUT + '/06_b.png' });
 const aiLeft = await pa.$$eval('.seat', (e) => e.length); ok(aiLeft <= 3, '兩個真人時系統玩家一個一個離開', aiLeft);
 
 // A 按離桌（這一局結束後才走），B 關頁面（斷線 20 秒自動離桌）
-await pa.click('#leave'); await pb.context().close();
-await pa.waitForSelector('#pick:not(.hidden)', { timeout: 240000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
+await pa.click('#leaveB'); await pb.context().close();
+await pa.waitForSelector('#cover:not(.hidden)', { timeout: 240000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
 await sleep(30000);
 const balA1 = (await A('/me')).account.balance, balB1 = (await B('/me')).account.balance;
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);

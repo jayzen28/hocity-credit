@@ -24,8 +24,8 @@ export function createLocalTable(ante, buyin, onState, onNote) {
       let my = null;
       if (c && st.phase === 'turn' && c.sid === 'me') { const r = betRange(h.pot, anteC, Math.round(seat('me').chips * 100), c.kind); my = { min: r.min / 100, max: r.max / 100, mult: lossMult(c.kind), rake: SL.rakePct }; }
       hand = { pot: h.pot / 100, lap: h.lap, maxLaps: SL.maxLaps, order: h.order, my,
-        cur: c ? { sid: c.sid, posts: c.posts, kind: c.kind, sides: c.kind === 'pair' ? pairSides(c.posts[0]) : null, deadline: st.phase === 'turn' ? st.phaseEnd : 0, act: c.act,
-          third: st.phase === 'reveal' && c.act && c.act.bet ? c.third : null, res: st.phase === 'reveal' ? c.res : null, delta: st.phase === 'reveal' && c.delta != null ? c.delta / 100 : null } : null,
+        cur: c ? { sid: c.sid, posts: c.posts, kind: c.kind, sides: c.kind === 'pair' ? pairSides(c.posts[0]) : null, deadline: st.phase === 'turn' || st.phase === 'squeeze' ? st.phaseEnd : 0, act: c.act,
+          third: (st.phase === 'reveal' || st.phase === 'squeeze') && c.act && c.act.bet ? c.third : null, peel: null, res: st.phase === 'reveal' ? c.res : null, delta: st.phase === 'reveal' && c.delta != null ? c.delta / 100 : null } : null,
         nets: Object.fromEntries(h.order.map((k) => { const p = h.parts[k]; return [k, (p.out - p.rake - p.inn) / 100]; })) };
     }
     return { t: 'state', now: Date.now(), game: 'sl', ante: st.ante, phase: st.phase, phaseEnd: st.phaseEnd, round: st.round, rake: SL.rakePct,
@@ -72,13 +72,18 @@ export function createLocalTable(ante, buyin, onState, onNote) {
     const side = c.kind === 'pair' ? d.side : null;
     if (c.kind === 'pair' && !pairSides(c.posts[0]).includes(side)) return '請選猜大或猜小';
     const j = judge(c.posts, c.third, side);
+    c.act = { bet: amt / 100, side }; c.pend = { amt, j };
+    st.phase = 'squeeze'; st.phaseEnd = now + (x.ai ? SL.aiSqueezeMs + Math.floor(rnd() * 600) : SL.squeezeMs);
+    return null;
+  }
+  function commit() { // 第三張翻開：算錢
+    const h = st.h, c = h.cur, x = seat(c.sid), part = h.parts[c.sid], { amt, j } = c.pend;
     let delta;
     if (j.res === 'win') { const rake = x.ai ? 0 : Math.round(amt * SL.rakePct / 100); h.pot -= amt; part.out += amt; part.rake += rake; delta = amt - rake; }
     else { const loss = amt * j.mult; h.pot += loss; part.inn += loss; delta = -loss; }
     x.chips = r2(x.chips + delta / 100);
-    c.act = { bet: amt / 100, side }; c.res = j.res; c.delta = delta;
-    st.phase = 'reveal'; st.phaseEnd = now + SL.revealMs;
-    return null;
+    c.res = j.res; c.delta = delta; c.pend = null;
+    st.phase = 'reveal'; st.phaseEnd = Date.now() + SL.revealMs;
   }
   function endHand() {
     const h = st.h, refund = h.pot;
@@ -92,6 +97,7 @@ export function createLocalTable(ante, buyin, onState, onNote) {
     if (st.phase === 'wait') { churn(); st.phase = 'bet'; st.phaseEnd = now + SL.betMs; }
     else if (st.phase === 'bet') startHand();
     else if (st.phase === 'turn') { const c = st.h.cur, x = seat(c.sid); if (x.ai) { const d = aiDecide(c.posts, st.h.pot, anteC, Math.round(x.chips * 100), SL.rakePct); if (apply(x, d.pass ? d : { ...d, amt: d.amt / 100 })) apply(x, { pass: true }); } else apply(x, { pass: true, timeout: true }); }
+    else if (st.phase === 'squeeze') commit();
     else if (st.phase === 'reveal') { if (st.h.pot <= 0) endHand(); else nextTurn(); }
     else if (st.phase === 'show') { churn(); st.phase = 'bet'; st.phaseEnd = now + SL.betMs; }
     if (st.phase === 'broke') { emit(); return; }
@@ -105,6 +111,7 @@ export function createLocalTable(ante, buyin, onState, onNote) {
         const err = apply(seat('me'), m.t === 'pass' ? { pass: true } : { amt: m.amt, side: m.side });
         if (err) onNote(err); emit(); arm();
       }
+      if (m.t === 'flip' && st.phase === 'squeeze' && st.h && st.h.cur.sid === 'me') { commit(); emit(); arm(); }
       if (m.t === 'emo') return { emo: m.k };
     },
     chips: () => seat('me').chips,
