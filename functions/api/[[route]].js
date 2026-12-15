@@ -2528,15 +2528,16 @@ route('GET', '/mp-report', async (ctx) => {
   // 每日實際 RTP（Jay 12/15）：真人押注（放進去的）、派彩（拿回來的，已扣抽水）、抽水；AI 輸贏＝平台那邊（正數平台贏）
   const dayOf = `date(created_at + ${TZ}, 'unixepoch')`;
   const pd = (await ctx.db.prepare(`SELECT ${dayOf} AS day, game_id, COUNT(*) n, COUNT(DISTINCT account_id) users, COUNT(DISTINCT substr(round_id, 1, length(round_id) - length(account_id) - 1)) rounds,
-      SUM(stake) stake, SUM(payout) payout, SUM(COALESCE(json_extract(detail, '$.rake'), 0)) rake
+      SUM(stake) stake, SUM(payout) payout, SUM(COALESCE(json_extract(detail, '$.rake'), 0)) rake,
+      SUM(COALESCE(json_extract(detail, '$.side.stake'), 0)) side_stake, SUM(COALESCE(json_extract(detail, '$.side.house'), 0)) side
     FROM bets WHERE house IS NOT NULL AND created_at >= ? AND created_at < ? GROUP BY day, game_id`).bind(start, end).all()).results;
   const ad = (await ctx.db.prepare(`SELECT ${dayOf} AS day, game_id, COUNT(*) n, SUM(net) net FROM mp_ai_log WHERE created_at >= ? AND created_at < ? GROUP BY day, game_id`).bind(start, end).all()).results;
   const dm = new Map();
-  const row = (day, g) => { const k = day + '|' + g; if (!dm.has(k)) dm.set(k, { day, game_id: g, name: (LIVE_GAMES[g] || {}).name || g, rounds: 0, bets: 0, users: 0, stake: 0, payout: 0, rake: 0, ai_net: 0 }); return dm.get(k); };
-  for (const x of pd) Object.assign(row(x.day, x.game_id), { rounds: x.rounds, bets: x.n, users: x.users, stake: r2(x.stake), payout: r2(x.payout), rake: r2(x.rake) });
+  const row = (day, g) => { const k = day + '|' + g; if (!dm.has(k)) dm.set(k, { day, game_id: g, name: (LIVE_GAMES[g] || {}).name || g, rounds: 0, bets: 0, users: 0, stake: 0, payout: 0, rake: 0, ai_net: 0, side_stake: 0, side: 0 }); return dm.get(k); };
+  for (const x of pd) Object.assign(row(x.day, x.game_id), { rounds: x.rounds, bets: x.n, users: x.users, stake: r2(x.stake), payout: r2(x.payout), rake: r2(x.rake), side_stake: r2(x.side_stake), side: r2(x.side) });
   for (const x of ad) row(x.day, x.game_id).ai_net = r2(x.net);
   const days = [...dm.values()].sort((a, b) => b.day.localeCompare(a.day) || a.name.localeCompare(b.name))
-    .map((x) => ({ ...x, rtp: x.stake > 0 ? Math.round(x.payout / x.stake * 10000) / 100 : null, rtp_pre: x.stake > 0 ? Math.round((x.payout + x.rake) / x.stake * 10000) / 100 : null, house: r2(x.rake + x.ai_net) }));
+    .map((x) => ({ ...x, rtp: x.stake > 0 ? Math.round(x.payout / x.stake * 10000) / 100 : null, rtp_pre: x.stake > 0 ? Math.round((x.payout + x.rake) / x.stake * 10000) / 100 : null, house: r2(x.rake + x.ai_net + x.side) })); // 旁注（平台坐莊）輸贏也算平台收入
   return json({ ok: true, from, to, days,
     ai: ai.map((x) => ({ game_id: x.game_id, name: (LIVE_GAMES[x.game_id] || {}).name || x.game_id, rounds: x.n, net: r2(x.net) })),
     xfer: xfer.map((x) => ({ shareholder: x.username, code: x.code, bets: x.n, pay: r2(x.pass), house: r2(x.house) })) });

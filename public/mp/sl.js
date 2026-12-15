@@ -9,7 +9,7 @@ const DEMO_TIERS = [10, 50, 100], DEMO_BX = 20, DEMO_START = 10000;
 const CASINO = /dopeslot/.test(location.hostname) || location.port === '8090' ? '../casino/' : 'https://dopeslot.net/casino/';
 const SCENES = ['pony', 'yumi', 'red', 'bob', 'bun', 'silver', 'curl', 'kira', 'yura'].map((n) => `${CASINO}scenes/card_${n}.jpg?v=1127s`);
 const BGM = `${CASINO}assets/bgm_vip.mp3?v=1`;
-const AV = Array.from({ length: 16 }, (_, i) => new URL(`./av/a${String(i + 1).padStart(2, '0')}.webp?v=1`, import.meta.url).href);
+const AV = Array.from({ length: 16 }, (_, i) => new URL(`./av/a${String(i + 1).padStart(2, '0')}.webp?v=2`, import.meta.url).href);
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -101,7 +101,7 @@ async function connect() {
     const ante = DEMO_TIERS[tier] || DEMO_TIERS[0], buyin = Math.min(ante * DEMO_BX, demoBal());
     if (buyin < ante * 3) return showPick('試玩點數不夠這一桌');
     demoBal(demoBal() - buyin);
-    const { createLocalTable } = await import('./sl-local.js?v=3');
+    const { createLocalTable } = await import('./sl-local.js?v=5');
     local = createLocalTable(ante, buyin, (m) => { skew = 0; const me = m.seats.find((x) => x.me); if (me) localStorage.setItem('slDemoTable', String(me.chips)); onState(m); }, toast);
     return;
   }
@@ -165,8 +165,8 @@ function placeCard(slot, c, o = {}) {
   return el;
 }
 async function flipCard(el, c, cls = '') {
-  el.classList.add('flipping'); AU.flip(); await sleep(190);
-  el.className = cardCls(c) + ' flipping' + (cls ? ' ' + cls : ''); el.innerHTML = cardInner(c); await sleep(200); el.classList.remove('flipping');
+  el.classList.add('flipping'); AU.flip(); await sleep(260);
+  el.className = cardCls(c) + ' flipping' + (cls ? ' ' + cls : ''); el.innerHTML = cardInner(c); await sleep(280); el.classList.remove('flipping');
 }
 function clearCards() { $('cards').innerHTML = ''; $('slot').classList.remove('on'); $('betTag').classList.remove('on'); }
 function resetTable() { clearCards(); $('seats').innerHTML = ''; $('pot').querySelector('.pile').innerHTML = ''; $('pot').querySelector('.amt').innerHTML = ''; $('lapTag').classList.remove('on'); }
@@ -206,7 +206,7 @@ function drawSeats() {
     if (!el) { el = document.createElement('div'); el.className = 'seat gone'; el.dataset.id = x.id; el.innerHTML = seatHtml(x); box.appendChild(el); setTimeout(() => el.classList.remove('gone'), 40); }
     const [px, py] = seatPos[x.id];
     el.style.left = px + 'px'; el.style.top = py - (x.me ? 46 : 41) + 'px';
-    const inHand = h && h.order.includes(x.id), turn = h && h.cur && h.cur.sid === x.id && ['turn', 'squeeze', 'reveal'].includes(S.phase);
+    const inHand = h && h.order.includes(x.id), turn = h && ((h.cur && h.cur.sid === x.id && ['turn', 'squeeze', 'reveal'].includes(S.phase)) || (h.next && h.next.sid === x.id));
     el.classList.toggle('me', !!x.me); el.classList.toggle('turn', !!turn); el.classList.toggle('out', !!(h && !inHand)); el.classList.toggle('away', !!x.away);
     el.querySelector('.nm').innerHTML = esc(x.me ? '我' : x.name) + (x.away ? '<span class="tag">斷線</span>' : '') + (h && !inHand ? '<span class="tag">下局</span>' : '') + (x.leaving ? '<span class="tag">離桌</span>' : '');
     el.querySelector('.ch').textContent = fmt(x.chips);
@@ -234,15 +234,19 @@ function bubble(from, k) {
   const b = document.createElement('div'); b.className = 'bubble'; b.textContent = k; el.appendChild(b); setTimeout(() => b.remove(), 1700);
 }
 
+// 動畫排隊：發門柱 → 咪牌 → 開第三張 → 結算，一定照順序播，前一段沒播完下一段不會先跑（Jay 12/15：開牌順序）
+let animQ = Promise.resolve(), holdReveal = false;
+const queue = (fn) => { animQ = animQ.then(fn).catch((e) => console.error(e)); return animQ; };
 // ── 狀態 → 畫面＋動畫
-let first = true, seen = { round: -1, turn: '', sq: '', res: '', end: -1 }, lastTick = 0;
+let first = true, seen = { round: -1, turn: '', sq: '', res: '', end: -1, next: '', sres: '' }, lastTick = 0;
 function onState(m) {
   const prevPhase = S && S.phase;
   S = m;
   $('cover').classList.add('hidden');
   const h = S.hand, c = h && h.cur;
   const turnKey = c ? `${S.round}|${h.lap}|${c.sid}|${c.posts.join(',')}` : '';
-  drawSeats();
+  if (c && S.phase === 'reveal' && seen.res !== turnKey && !first && c.act && c.act.bet) holdReveal = true; // 先擋住，等第三張在畫面上翻開
+  if (!holdReveal) drawSeats(); // 第三張還沒在畫面上翻開前，先不更新籌碼／底池（不然會先看到輸贏）
   $('tinfo').textContent = `底注 ${fmt(S.ante)} · 第 ${S.round} 局`;
   const me = S.seats.find((x) => x.me);
   $('bal').innerHTML = `${me ? fmt(me.chips) : '—'}`;
@@ -252,14 +256,19 @@ function onState(m) {
     if (!first) { for (const sid of h.order) if (seatPos[sid]) flyChips(seatPos[sid], POT, 2); }
   }
   $('lapTag').textContent = h ? `第 ${Math.min(h.lap, h.maxLaps)} / ${h.maxLaps} 圈` : ''; $('lapTag').classList.toggle('on', !!h);
-  drawPot(h ? h.pot : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante);
+  if (!holdReveal) drawPot(h ? h.pot : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante);
   if (c && turnKey !== seen.turn) { // 輪到下一個人：發兩張門柱
-    seen.turn = turnKey; dealPosts(c, first);
+    seen.turn = turnKey; const inst = first; queue(() => dealPosts(c, inst));
     if (c.sid === mySid() && S.phase === 'turn' && !first) AU.turn();
   }
-  if (c && S.phase === 'squeeze' && seen.sq !== turnKey) { seen.sq = turnKey; startSqueeze(c, first); }
-  if (c && S.phase === 'reveal' && seen.res !== turnKey) { seen.res = turnKey; resolveTurn(c, first); }
-  if (!h && (S.phase === 'show' || S.phase === 'settling') && S.last && S.last.sl && S.last.round === S.round && seen.end !== S.round) { seen.end = S.round; endHand(first); }
+  if (c && S.phase === 'squeeze' && seen.sq !== turnKey) { seen.sq = turnKey; const inst = first; queue(() => startSqueeze(c, inst)); }
+  if (c && S.phase === 'reveal' && seen.res !== turnKey) { seen.res = turnKey; const inst = first; queue(async () => { try { await resolveTurn(c, inst); } finally { if (holdReveal) { holdReveal = false; drawSeats(); const h2 = S.hand; drawPot(h2 ? h2.pot : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante); } } }); }
+  // 發門柱前（押旁注的時間）：收掉上一手的牌，亮出下一個要射的人
+  const nx = h && h.next, nextKey = nx ? `${S.round}|${h.lap}|${nx.sid}` : '';
+  if (nx && seen.next !== nextKey) { seen.next = nextKey; } // 上一手的牌留在桌上給大家看，發下一手時才收
+  drawSide(first);
+  if (c && S.phase !== 'reveal' && h.side && h.side.res) { const inst = first; queue(() => sideResult(c, inst)); }
+  if (!h && (S.phase === 'show' || S.phase === 'settling') && S.last && S.last.sl && S.last.round === S.round && seen.end !== S.round) { seen.end = S.round; const inst = first; queue(() => endHand(inst)); }
   if (!h && prevPhase && ['turn', 'squeeze', 'reveal'].includes(prevPhase)) closeSqueeze(true);
   renderAct(); drawLog(); tick();
   first = false;
@@ -272,10 +281,10 @@ async function dealPosts(c, instant) {
     if (c.third != null) placeCard('M', c.third, { cls: c.res === 'win' ? 'glow' : c.res ? 'bad' : '' });
     return;
   }
-  const l = placeCard('L', c.posts[0], { back: true, fly: true }); await sleep(140);
-  const r = placeCard('R', c.posts[1], { back: true, fly: true }); await sleep(380);
-  flipCard(l, c.posts[0]); await sleep(90); flipCard(r, c.posts[1]);
-  await sleep(300); $('slot').classList.add('on');
+  const l = placeCard('L', c.posts[0], { back: true, fly: true }); await sleep(320);
+  const r = placeCard('R', c.posts[1], { back: true, fly: true }); await sleep(700);
+  await flipCard(l, c.posts[0]); await sleep(350); await flipCard(r, c.posts[1]);
+  await sleep(250); $('slot').classList.add('on');
   if (c.kind === 'adj') seatAct(c.sid, '門柱相鄰 · 自動過');
 }
 
@@ -303,7 +312,7 @@ function openSqueeze(c, mine) {
   closeSqueeze(true);
   const cls = cardCls(c.third), ov = document.createElement('div'); ov.id = 'sqz'; if (!mine) ov.classList.add('watch');
   const nm = who(c.sid), sideT = c.act.side ? (c.act.side === 'hi' ? '猜大' : '猜小') : '射門';
-  ov.innerHTML = `<div class="hd">${mine ? '咪牌' : `${esc(nm)} 咪牌中`}<small>${mine ? '拖曳牌角或牌邊慢慢掀開，掀過一半就開牌' : `${sideT} ${fmt(c.act.bet)}`}</small></div>
+  ov.innerHTML = `<div class="hd">${mine ? '咪牌' : `${esc(nm)} 咪牌中`}<small>${mine ? '從左下角往右上拖，慢慢掀開；掀過一半就開牌' : `${sideT} ${fmt(c.act.bet)}`}</small></div>
     <div class="side" style="left:250px"><b>${RANKS[c.posts[0] % 13]}</b>門柱</div><div class="side" style="left:830px"><b>${RANKS[c.posts[1] % 13]}</b>門柱</div>
     <div class="cw"><div class="lay bk ${cls} back">${cardInner(c.third)}</div><div class="fl"><div class="lay fc2 sqf ${cls}">${bigFace(c.third)}</div></div></div>
     <div class="tm"><b></b><button type="button">開牌</button></div>`;
@@ -345,8 +354,10 @@ function openSqueeze(c, mine) {
   // 別人（含系統玩家）在掀：沒有收到掀牌位置的話，畫面自己慢慢掀一角，看起來在咪
   if (!mine) {
     const t0 = Date.now(), dur = Math.max(1200, Math.min(7000, (c.deadline || 0) - (Date.now() + skew) - 300));
-    const corner = { x: W, y: H }, end = { x: W * 0.62, y: H * 0.7 };
-    sq.auto = setInterval(() => { if (sq.done || sq.remote) return; const f = Math.min(1, (Date.now() - t0) / dur), e = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2; sq.render(corner, { x: corner.x + (end.x - corner.x) * e, y: corner.y + (end.y - corner.y) * e }); }, 40);
+    // 咪牌從左下角掀（Jay 12/15）：先掀小角偷看、停一下，再往右上慢慢掀開
+    const corner = { x: 0, y: H }, keys = [[0, 0, 0], [0.35, 0.16, 0.12], [0.55, 0.16, 0.12], [1, 0.4, 0.3]];
+    const at = (f) => { let i = 1; while (i < keys.length - 1 && f > keys[i][0]) i++; const A = keys[i - 1], B = keys[i], u = Math.min(1, Math.max(0, (f - A[0]) / (B[0] - A[0] || 1))), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; return [A[1] + (B[1] - A[1]) * e, A[2] + (B[2] - A[2]) * e]; };
+    sq.auto = setInterval(() => { if (sq.done || sq.remote) return; const f = Math.min(1, (Date.now() - t0) / dur), [ex, ey] = at(f); sq.render(corner, { x: corner.x + W * ex, y: corner.y - H * ey }); }, 40);
   }
 }
 function remotePeel(sid, v) {
@@ -365,6 +376,9 @@ async function resolveTurn(c, instant) {
   if (!a.bet) { // 不射、相鄰、籌碼不夠
     if (!instant) { AU.pass(); seatAct(c.sid, a.auto === 'adj' ? '門柱相鄰 · 自動過' : a.auto === 'poor' ? '籌碼不夠 · 過' : a.timeout ? '不射（時間到）' : '不射'); }
     $('cards').querySelectorAll('.card').forEach((e) => e.classList.add('dim'));
+    // 沒人射也照樣翻第三張（旁注用三張牌結算）
+    if (c.third != null) { if (instant) placeCard('M', c.third, { cls: 'ghost' }); else { await sleep(700); const m = placeCard('M', c.third, { back: true, fly: true, cls: 'ghost' }); await sleep(450); await flipCard(m, c.third, 'ghost'); } }
+    sideResult(c, instant);
     return;
   }
   const good = c.res === 'win', cls = good ? 'glow' : 'bad';
@@ -385,6 +399,7 @@ async function resolveTurn(c, instant) {
     banner(c.act.side ? '猜錯' : '射出', `${esc(nm)} ${sgn(d)}`, 'dull'); AU.lose(); flyChips(from, POT, 4, 150);
   }
   const p = $('pot'); p.classList.remove('hit'); void p.offsetWidth; p.classList.add('hit');
+  sideResult(c, instant, 1500);
 }
 function endHand(instant) {
   const L = S.last;
@@ -398,24 +413,28 @@ function endHand(instant) {
 function tick() {
   if (!S) return;
   const s = S, h = s.hand, c = h && h.cur, now = Date.now() + skew;
-  const total = s.phase === 'turn' ? 15000 : s.phase === 'squeeze' ? 8000 : s.phase === 'bet' ? 4000 : 0;
+  const total = s.phase === 'turn' ? 15000 : s.phase === 'squeeze' ? 8000 : s.phase === 'bet' ? 5000 : s.phase === 'side' ? 4000 : 0;
   const leftMs = Math.max(0, (s.phaseEnd || 0) - now), left = Math.ceil(leftMs / 1000);
   const clock = $('clock');
-  if (total && ['turn', 'bet', 'squeeze'].includes(s.phase)) { clock.className = ''; clock.textContent = left; clock.style.setProperty('--p', Math.min(1, leftMs / total) * 360 + 'deg'); }
+  if (total && ['turn', 'bet', 'squeeze', 'side'].includes(s.phase)) { clock.className = ''; clock.textContent = left; clock.style.setProperty('--p', Math.min(1, leftMs / total) * 360 + 'deg'); }
   else if (h) { clock.className = 'lap'; clock.innerHTML = `第${Math.min(h.lap, h.maxLaps)}<br>圈`; clock.style.setProperty('--p', (Math.min(h.lap, h.maxLaps) / h.maxLaps) * 360 + 'deg'); }
   else { clock.className = ''; clock.textContent = ''; clock.style.setProperty('--p', '0deg'); }
   // 輪到的人頭像外圈倒數
   document.querySelectorAll('.seat .av').forEach((e) => e.style.removeProperty('--p'));
+  const nsid = s.phase === 'side' && h && h.next ? h.next.sid : null;
+  if (nsid) { const e = document.querySelector(`.seat[data-id="${CSS.escape(String(nsid))}"] .av`); if (e) e.style.setProperty('--p', '360deg'); }
   if (c && (s.phase === 'turn' || s.phase === 'squeeze')) { const e = document.querySelector(`.seat[data-id="${CSS.escape(String(c.sid))}"] .av`); if (e) e.style.setProperty('--p', Math.min(1, leftMs / (s.phase === 'turn' ? 15000 : 8000)) * 360 + 'deg'); }
   if (c && s.phase === 'turn' && c.sid === mySid() && left <= 5 && left > 0 && left !== lastTick) { lastTick = left; AU.tick(); }
   let t = '', sub = '';
   if (s.phase === 'wait') { t = '等待其他玩家…'; sub = '有人坐下就開始'; }
   else if (s.phase === 'bet') { t = `下一局 ${left} 秒後開始`; sub = `每人放底注 ${fmt(s.ante)} 進底池`; }
+  else if (s.phase === 'side' && h && h.next) { const me = h.next.sid === mySid(); t = me ? `${left} 秒後輪到你` : `${left} 秒後發牌給 ${esc(who(h.next.sid))}`; sub = '發牌前可以押旁注'; }
   else if (s.phase === 'turn' && c) {
     const me = c.sid === mySid();
     t = me ? '輪到你' : `輪到 ${esc(who(c.sid))}`;
     sub = c.kind === 'pair' ? '門柱同點：猜大或猜小' : `門柱 ${RANKS[c.posts[0] % 13]}、${RANKS[c.posts[1] % 13]}：射不射？`;
   } else if (s.phase === 'squeeze' && c) { t = c.sid === mySid() ? '咪牌' : `${esc(who(c.sid))} 咪牌中`; sub = `押 ${fmt(c.act.bet)}`; }
+  else if (s.phase === 'reveal' && c && holdReveal) { t = `${esc(who(c.sid))} 開牌中`; sub = `押 ${fmt(c.act.bet)}`; }
   else if (s.phase === 'reveal' && c) {
     const a = c.act || {};
     if (a.auto === 'adj') t = `${esc(who(c.sid))}：門柱相鄰`; else if (a.auto === 'poor') t = `${esc(who(c.sid))}：籌碼不夠`; else if (a.pass) t = `${esc(who(c.sid))} 不射`;
@@ -466,6 +485,50 @@ function renderAct() {
   upd();
 }
 
+// ── 旁注：押下一手（發門柱前鎖住），平台坐莊
+const SIDE_ODDS = { pair: '1賠11', hand: '最高 1賠40', big: '15～26 · 1賠1', small: '2～13 · 1賠1' };
+const HAND_NM = { sf: '同花順', t3: '三條', st: '順子', fl: '同花' };
+let sideOpen = localStorage.getItem('slSideOpen') !== '0', sideKey = '';
+function drawSide() {
+  const h = S && S.hand, sd = h && h.side, box = $('side'), btn = $('sideB');
+  const myTurn = h && h.cur && h.cur.sid === mySid() && ['turn', 'squeeze'].includes(S.phase);
+  btn.style.display = sd ? '' : 'none';
+  const nextTot = sd && sd.next ? Object.values(sd.next).reduce((a, b) => a + b, 0) : 0;
+  btn.innerHTML = `旁注${nextTot ? `<b>${fmt(nextTot)}</b>` : ''}`;
+  box.classList.toggle('on', !!sd && sideOpen && !myTurn);
+  if (!sd) { box.innerHTML = ''; sideKey = ''; return; }
+  const key = JSON.stringify([sd.next, sd.cur, S.phase === 'side', h.sideUnit]);
+  if (key === sideKey) return; sideKey = key;
+  const unit = h.sideUnit;
+  box.innerHTML = `<div class="hd"><span>旁注 <small>押下一手 · 每點一下 ${fmt(unit)}</small></span><span class="st">${S.phase === 'side' ? '<b class="lock" id="sideCd"></b>' : ''}<button type="button" class="tb" id="sideClr"${nextTot ? '' : ' disabled'}>清除</button><button type="button" class="tb" id="sideHide">收起</button></span></div>
+    <div class="cells">${(h.sides || []).map((x) => { const v = (sd.next && sd.next[x.id]) || 0, cur = (sd.cur && sd.cur[x.id]) || 0;
+      return `<button type="button" class="cell${v ? ' on' : ''}" data-k="${x.id}"><span class="n">${x.name}</span><span class="o">${SIDE_ODDS[x.id] || ''}</span>
+        <span class="v">${v ? fmt(v) : '&nbsp;'}</span>${cur ? `<span class="c">這手 ${fmt(cur)}</span>` : ''}</button>`; }).join('')}</div>`;
+  box.querySelectorAll('.cell').forEach((b) => b.onclick = () => { AU.unlock(); AU.chip(); send({ t: 'side', k: b.dataset.k, n: 1 }); b.classList.add('tap'); setTimeout(() => b.classList.remove('tap'), 160); });
+  $('sideClr').onclick = () => send({ t: 'side', n: 'clear' });
+  $('sideHide').onclick = () => { sideOpen = false; localStorage.setItem('slSideOpen', '0'); drawSide(); };
+}
+$('sideB').onclick = () => { sideOpen = !sideOpen; localStorage.setItem('slSideOpen', sideOpen ? '1' : '0'); sideKey = ''; drawSide(); };
+setInterval(() => { const e = $('sideCd'); if (e && S && S.phase === 'side') e.textContent = `${Math.max(0, Math.ceil(((S.phaseEnd || 0) - (Date.now() + skew)) / 1000))} 秒後發牌`; }, 200);
+// 旁注結果（門柱翻開先結算門柱對子、柱和；第三張翻開再結算牌型）：跳出輸贏金額
+let sideSeenN = 0, sideSeenKey = '';
+function sideResult(c, instant, delay = 0) {
+  const h = S.hand, r = h && h.side && h.side.res;
+  const key = c && c.posts ? `${S.round}|${h.lap}|${c.sid}|${c.posts.join(',')}` : '';
+  if (key !== sideSeenKey) { sideSeenKey = key; sideSeenN = 0; }
+  if (!r || r.items.length <= sideSeenN) return;
+  const items = r.items.slice(sideSeenN); sideSeenN = r.items.length;
+  if (instant) return;
+  setTimeout(() => {
+    const win = items.filter((x) => x.pay > 0), net = Math.round(items.reduce((t, x) => t + x.pay - x.amt, 0) * 100) / 100;
+    const nm = (x) => x.id === 'hand' ? (x.tag ? `牌型・${HAND_NM[x.tag]}` : '牌型') : (h.sides.find((y) => y.id === x.id) || {}).name;
+    const el = document.createElement('div'); el.className = `sidePop ${net >= 0 ? 'up' : 'down'}`;
+    el.innerHTML = `<small>旁注 ${items.map((x) => `${esc(nm(x))}${x.pay > 0 ? ' ✓' : ' ✕'}`).join('、')}</small>${net > 0 ? '+' : ''}${fmt(net)}`;
+    $('stage').appendChild(el); setTimeout(() => el.remove(), 3400);
+    if (win.length) { AU.win(); flyChips([640, 330], POS_ME, 5); }
+  }, delay);
+}
+
 // ── 紀錄（這一局每一手）、規則
 const mini = (c) => `<span class="mini${isRed(c) ? ' red' : ''}">${RANKS[c % 13]}<i>${SUITS[Math.floor(c / 13)]}</i></span>`;
 function drawLog() {
@@ -478,6 +541,9 @@ function drawLog() {
   if (L && L.sl) html += `<h4>上一局結果</h4>` + L.nets.map((x) => `<div class="log"><span class="who">${esc(who(x.id))}</span><span class="r ${x.net > 0 ? 'up' : x.net < 0 ? 'down' : ''}">${sgn(x.net)}</span></div>`).join('') + (L.refund > 0 ? `<p>繞完 ${L.laps} 圈，剩下的 ${fmt(L.refund)} 平均退回。</p>` : '');
   $('logBody').innerHTML = html || '<p style="color:var(--mute)">這一局還沒有人射門。</p>';
 }
+const SIDE_HELP = [['門柱對子', '兩張門柱同點', '1 賠 11'], ['牌型', '兩張門柱加第三張：同花順 40／三條 30／順子 5／同花 4（只賠最大的；Q-K-A、A-2-3 算順子）', '最高 1 賠 40'],
+  ['柱和大', '兩張門柱點數加起來 15～26（A＝1、J＝11、Q＝12、K＝13）', '1 賠 1'], ['柱和小', '兩張門柱點數加起來 2～13；剛好 14 大小都輸', '1 賠 1']]
+  .map(([a, b, c]) => `<tr><th>${a}</th><td>${b}</td><td>${c}</td></tr>`).join('');
 const ex = (a, b, c3, t) => `<div class="ex">${a}${c3}${b}<div class="t">${t}</div></div>`;
 const mc = (r, s = 0) => mini(s * 13 + r - 1), qm = (t) => `<span class="mini q">${t}</span>`;
 $('rulesBody').innerHTML = `
@@ -489,6 +555,8 @@ $('rulesBody').innerHTML = `
   ${ex(mc(8), mc(8, 3), qm('▲▼'), '門柱同點：改<b>猜大或猜小</b>，猜中從底池拿走押注；第三張又是 8（<b>三條</b>）押注 <b>3 倍</b>進底池。一對 A 只能猜大、一對 K 只能猜小。')}
   <h4>一局怎麼結束</h4><p>底池被射光就結束，大家重放底注開下一局。繞 5 圈還沒射光，剩下的底池平均退回這一局的每個人。</p>
   <h4>押注上限</h4><p>最多押整個底池，也不能超過自己桌上籌碼的一半（同點時三分之一），撞柱一定付得出來。</p>
+  <h4>旁注（平台坐莊）</h4><p>一局進行中隨時可以押旁注，押的是<b>下一手</b>：每一手發門柱前有 4 秒，發牌那一刻鎖住。每點一下加一份底注，每種每手最多 10 份。不管射門的人射不射，第三張都會翻開：</p>
+  <table class="sb">${SIDE_HELP}</table><p>門柱一翻開就先結算門柱對子、柱和大小；第三張翻開再結算牌型。</p><p>這一局結束時還沒用到的旁注原數退回。</p>
   <h4>其他</h4><p>輪到你 15 秒沒決定當作不射；咪牌 8 秒沒開自動翻開。桌上座位可能由系統玩家補位，系統玩家照一般打法玩，看不到任何玩家看不到的牌，也不影響發牌。</p>`;
 
 // ── 按鈕

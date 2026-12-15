@@ -626,21 +626,21 @@ async function loadMp(rv) {
   const R = S.rep;
   const d = await api(`/mp-report?from=${R.from}&to=${R.to}`);
   const pct = (x) => x == null ? '—' : `<span class="num ${x > 100 ? 'neg' : ''}">${x.toFixed(2)}%</span>`;
-  const T = d.days.reduce((t, x) => { for (const k of ['rounds', 'bets', 'stake', 'payout', 'rake', 'ai_net', 'house']) t[k] += x[k]; return t; }, { rounds: 0, bets: 0, stake: 0, payout: 0, rake: 0, ai_net: 0, house: 0 });
+  const T = d.days.reduce((t, x) => { for (const k of ['rounds', 'bets', 'stake', 'payout', 'rake', 'ai_net', 'side', 'house']) t[k] += x[k] || 0; return t; }, { rounds: 0, bets: 0, stake: 0, payout: 0, rake: 0, ai_net: 0, side: 0, house: 0 });
   const rtp = T.stake > 0 ? Math.round(T.payout / T.stake * 10000) / 100 : null, rtpPre = T.stake > 0 ? Math.round((T.payout + T.rake) / T.stake * 10000) / 100 : null;
   const list = !d.days.length ? '<div class="center muted">這段期間沒有多人遊戲注單</div>' : !isDesk() ? d.days.map((x) => `
       <div class="item"><div class="main"><div class="name">${esc(x.day)} · ${esc(x.name)} <span class="badge">RTP ${x.rtp == null ? '—' : x.rtp.toFixed(2) + '%'}</span></div>
         <div class="sub num">${fmt(x.rounds)} 局 · ${fmt(x.users)} 位真人 · 押注 ${fmt(x.stake)} · 派彩 ${fmt(x.payout)}</div>
-        <div class="sub">抽水 ${fmt(x.rake)} · 未扣抽水 RTP ${pct(x.rtp_pre)} · 系統玩家輸贏 ${sgn(x.ai_net)} · 平台收入 ${sgn(x.house)}</div></div></div>`).join('')
-    : `<table class="t"><tr><th>日期</th><th>遊戲</th><th class="r">局數</th><th class="r">真人</th><th class="r">真人押注</th><th class="r">真人派彩</th><th class="r">抽水</th><th class="r">真人 RTP</th><th class="r">未扣抽水 RTP</th><th class="r">系統玩家輸贏</th><th class="r">平台收入</th></tr>
-      ${d.days.map((x) => `<tr><td>${esc(x.day)}</td><td>${esc(x.name)}</td><td class="r num">${fmt(x.rounds)}</td><td class="r num">${fmt(x.users)}</td><td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r num">${fmt(x.rake)}</td><td class="r">${pct(x.rtp)}</td><td class="r">${pct(x.rtp_pre)}</td><td class="r">${sgn(x.ai_net)}</td><td class="r">${sgn(x.house)}</td></tr>`).join('')}
-      <tr class="tot"><td>合計</td><td></td><td class="r num">${fmt(T.rounds)}</td><td></td><td class="r num">${fmt(T.stake)}</td><td class="r num">${fmt(T.payout)}</td><td class="r num">${fmt(T.rake)}</td><td class="r">${pct(rtp)}</td><td class="r">${pct(rtpPre)}</td><td class="r">${sgn(T.ai_net)}</td><td class="r">${sgn(T.house)}</td></tr></table>`;
+        <div class="sub">抽水 ${fmt(x.rake)} · 未扣抽水 RTP ${pct(x.rtp_pre)} · 系統玩家輸贏 ${sgn(x.ai_net)} · 旁注輸贏 ${sgn(x.side || 0)} · 平台收入 ${sgn(x.house)}</div></div></div>`).join('')
+    : `<table class="t"><tr><th>日期</th><th>遊戲</th><th class="r">局數</th><th class="r">真人</th><th class="r">真人押注</th><th class="r">真人派彩</th><th class="r">抽水</th><th class="r">真人 RTP</th><th class="r">未扣抽水 RTP</th><th class="r">系統玩家輸贏</th><th class="r">旁注輸贏</th><th class="r">平台收入</th></tr>
+      ${d.days.map((x) => `<tr><td>${esc(x.day)}</td><td>${esc(x.name)}</td><td class="r num">${fmt(x.rounds)}</td><td class="r num">${fmt(x.users)}</td><td class="r num">${fmt(x.stake)}</td><td class="r num">${fmt(x.payout)}</td><td class="r num">${fmt(x.rake)}</td><td class="r">${pct(x.rtp)}</td><td class="r">${pct(x.rtp_pre)}</td><td class="r">${sgn(x.ai_net)}</td><td class="r">${sgn(x.side || 0)}</td><td class="r">${sgn(x.house)}</td></tr>`).join('')}
+      <tr class="tot"><td>合計</td><td></td><td class="r num">${fmt(T.rounds)}</td><td></td><td class="r num">${fmt(T.stake)}</td><td class="r num">${fmt(T.payout)}</td><td class="r num">${fmt(T.rake)}</td><td class="r">${pct(rtp)}</td><td class="r">${pct(rtpPre)}</td><td class="r">${sgn(T.ai_net)}</td><td class="r">${sgn(T.side)}</td><td class="r">${sgn(T.house)}</td></tr></table>`;
   rv.innerHTML = `
     <div class="card stats">
       <div class="stat"><div class="k">真人 RTP</div><div class="v">${pct(rtp)}</div><div class="hint">派彩 ÷ 押注（已扣抽水）</div></div>
       <div class="stat"><div class="k">真人押注</div><div class="v num">${fmt(T.stake)}</div><div class="hint">${fmt(T.rounds)} 局</div></div>
       <div class="stat"><div class="k">抽水</div><div class="v num">${fmt(T.rake)}</div></div>
-      <div class="stat"><div class="k">平台收入</div><div class="v">${sgn(T.house)}</div><div class="hint">抽水＋系統玩家輸贏</div></div>
+      <div class="stat"><div class="k">平台收入</div><div class="v">${sgn(T.house)}</div><div class="hint">抽水＋系統玩家輸贏＋旁注輸贏（正數平台贏）</div></div>
     </div>
     <div class="card">${list}</div>
     ${d.xfer.length && !isDesk() ? `<div class="card">${d.xfer.map((x) => `<div class="item"><div class="main"><div class="name">${esc(x.shareholder || '—')}${x.code ? ` <span class="muted">${esc(x.code)}</span>` : ''}</div>

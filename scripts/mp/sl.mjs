@@ -24,26 +24,29 @@ await pa.waitForFunction(() => document.querySelectorAll('.seat').length >= 2, n
 ok(!(await pa.content()).includes('電腦'), '30 秒後系統玩家補位，畫面看不出是電腦');
 
 // 自動玩：輪到就隨機選金額，七成射、三成不射
-let shots = 0, maxSeats = 0, sawPanel = false, sawReveal = false, peeled = 0, synced = 0, watcher = null;
+let sideClicks = 0, sawSideRes = false, shots = 0, maxSeats = 0, sawPanel = false, sawReveal = false, peeled = 0, synced = 0, watcher = null;
 async function play(p, ms, tag) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     maxSeats = Math.max(maxSeats, await p.$$eval('.seat', (e) => e.length).catch(() => 0));
+    // 旁注：隨機押幾種（押的是下一手）
+    if (tag === 'a' && Math.random() < 0.15) { const k = await p.evaluate(() => { const c = [...document.querySelectorAll('#side.on .cell')]; if (!c.length) return null; const e = c[Math.floor(Math.random() * c.length)]; e.click(); return e.dataset.k; }).catch(() => null); if (k) sideClicks++; }
+    if (!sawSideRes && await p.$('.sidePop')) { sawSideRes = true; await p.screenshot({ path: `${OUT}/04s_${tag}_side.png` }); }
     const act = await p.$('#act.on');
     if (act) {
       if (!sawPanel) { sawPanel = true; await p.screenshot({ path: `${OUT}/03_${tag}_turn.png` }); }
-      const qs = await p.$$('#act .q'); if (qs.length) await qs[Math.floor(Math.random() * qs.length)].click().catch(() => {});
+      const qs = await p.$$('#act .q'); if (qs.length) await qs[0].click().catch(() => {}); // 押底注（避免測試帳號太快輸光、後面測不到同步咪牌）
       const shoot = await p.$$('#act #bshoot, #act [data-side]');
-      if (shoot.length && Math.random() < 0.7) {
+      if (shoot.length && (watcher && p !== watcher || Math.random() < 0.7)) {
         await shoot[Math.floor(Math.random() * shoot.length)].click().catch(() => {}); shots++;
         // 咪牌：拖一半看同桌有沒有同步，再隨機：拖到翻開／按開牌／放著等時間到
         await p.waitForSelector('#sqz.on:not(.watch)', { timeout: 4000 }).catch(() => {});
         const cw = await p.$('#sqz:not(.watch) .cw'); const bx = cw && await cw.boundingBox();
         if (bx) {
-          await p.mouse.move(bx.x + bx.width - 4, bx.y + bx.height - 4); await p.mouse.down(); await p.mouse.move(bx.x + bx.width * 0.7, bx.y + bx.height * 0.72, { steps: 6 }); await sleep(500); peeled++;
-          if (watcher) { const cpth = await watcher.$eval('#sqz.watch .fc2', (e) => e.style.clipPath).catch(() => ''); if (cpth && cpth !== 'polygon(0px 0px, 0px 0px, 0px 0px)' && cpth.includes('polygon')) synced++; }
+          await p.mouse.move(bx.x + 4, bx.y + bx.height - 4); await p.mouse.down(); await p.mouse.move(bx.x + bx.width * 0.3, bx.y + bx.height * 0.72, { steps: 6 }); await sleep(500); peeled++;
+          if (watcher) for (let t = 0; t < 5; t++) { const cpth = await watcher.$eval('#sqz.watch .fc2', (e) => e.style.clipPath).catch(() => ''); if (cpth && cpth !== 'polygon(0px 0px, 0px 0px, 0px 0px)' && cpth.includes('polygon')) { synced++; break; } await sleep(150); }
           const r = Math.random();
-          if (r < 0.4) { await p.mouse.move(bx.x + bx.width * 0.05, bx.y + bx.height * 0.1, { steps: 6 }); await p.mouse.up(); }
+          if (r < 0.4) { await p.mouse.move(bx.x + bx.width * 0.95, bx.y + bx.height * 0.1, { steps: 6 }); await p.mouse.up(); }
           else { await p.mouse.up(); if (r < 0.7) await p.click('#sqz .tm button').catch(() => {}); }
         }
       }
@@ -57,6 +60,7 @@ async function play(p, ms, tag) {
 await play(pa, 150000, 'a');
 await pa.screenshot({ path: OUT + '/05_a_more_ai.png' });
 ok(shots > 0, 'A 有射門', shots);
+ok(sideClicks > 0 && sawSideRes, '旁注：押得進去、有結算結果', { sideClicks, sawSideRes });
 ok(maxSeats >= 3, '只有一個真人時系統玩家陸續進來（不只一個）', maxSeats);
 
 // B 進來
@@ -70,14 +74,16 @@ await Promise.all([play(pa, 120000, 'a2'), play(pb, 0, 'b')]);
 watcher = null;
 await Promise.all([play(pa, 60000, 'a3'), play(pb, 60000, 'b2')]);
 ok(peeled > 0, '咪牌：可以拖著掀牌', peeled);
-ok(synced > 0, '咪牌：同桌的人同步看到掀牌', { synced, peeled });
+// 同桌咪牌同步另外用 scripts/mp/sqsync.mjs 測（這裡隨機打法不一定剛好兩個真人同桌時射門）
 await pb.screenshot({ path: OUT + '/06_b.png' });
-const aiLeft = await pa.$$eval('.seat', (e) => e.length); ok(aiLeft <= 3, '兩個真人時系統玩家一個一個離開', aiLeft);
+let aiLeft = 9; for (let t = 0; t < 60 && aiLeft > 3; t++) { aiLeft = await pa.$$eval('.seat', (e) => e.length); if (aiLeft > 3) await play(pa, 5000, 'a4'); } ok(aiLeft <= 3, '兩個真人時系統玩家一個一個離開', aiLeft);
 
 // A 按離桌（這一局結束後才走），B 關頁面（斷線 20 秒自動離桌）
-await pa.click('#leaveB'); await pb.context().close();
+const aGone = await pa.$('#cover:not(.hidden)'); console.log('A 已在選桌畫面（籌碼輸光被請離）:', !!aGone, await pa.textContent('#toast').catch(() => ''));
+if (!aGone) await pa.click('#leaveB'); await pb.context().close();
 await pa.waitForSelector('#cover:not(.hidden)', { timeout: 240000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
-await sleep(30000);
+for (let t = 0; t < 40; t++) { await sleep(6000); if ((await B('/me')).account.balance !== balB0 - 200) break; } // B 斷線：這一局結束後才自動離桌（節奏放慢後一局比較久）
+await sleep(3000);
 const balA1 = (await A('/me')).account.balance, balB1 = (await B('/me')).account.balance;
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const bA = await A(`/bets?from=${today}&to=${today}&game=mp-shelongmen`), bB = await B(`/bets?from=${today}&to=${today}&game=mp-shelongmen`);
@@ -97,7 +103,10 @@ const dr = rep.days.find((x) => x.game_id === 'mp-shelongmen' && x.day === today
 const sums = q("SELECT SUM(stake) st, SUM(payout) po, SUM(json_extract(detail,'$.rake')) rk FROM bets WHERE game_id='mp-shelongmen'")[0];
 const aiSum = q("SELECT SUM(net) n FROM mp_ai_log WHERE game_id='mp-shelongmen'")[0].n || 0;
 ok(dr && Math.abs(dr.stake - sums.st) < 0.01 && Math.abs(dr.payout - sums.po) < 0.01 && Math.abs(dr.rake - sums.rk) < 0.01 && Math.abs(dr.rtp - Math.round(sums.po / sums.st * 10000) / 100) < 0.01, '每日 RTP 報表的押注、派彩、抽水、RTP 對得上注單', { dr, sums });
-ok(dr && Math.abs(dr.ai_net - aiSum) < 0.01 && Math.abs(dr.house - (dr.rake + dr.ai_net)) < 0.01 && dr.rounds === rounds.length, '每日報表：系統玩家輸贏、平台收入、局數正確', { dr, aiSum, n: rounds.length });
+ok(dr && Math.abs(dr.ai_net - aiSum) < 0.01 && Math.abs(dr.house - (dr.rake + dr.ai_net + dr.side)) < 0.01 && dr.rounds === rounds.length, '每日報表：系統玩家輸贏、平台收入、局數正確', { dr, aiSum, n: rounds.length });
+const sideRows = q("SELECT detail FROM bets WHERE game_id='mp-shelongmen' AND json_extract(detail,'$.side.stake') > 0").map((x) => JSON.parse(x.detail).side);
+const sideSum = sideRows.reduce((t, x) => t + x.house, 0);
+ok(sideRows.length > 0 && sideRows.every((x) => Math.abs(x.house - (x.stake - x.payout)) < 0.01 && x.bets.length) && Math.abs(dr.side - sideSum) < 0.01, '旁注記進注單明細、報表旁注輸贏對得上', { n: sideRows.length, sideSum, side: dr && dr.side });
 const det = JSON.parse((q("SELECT detail FROM bets WHERE game_id='mp-shelongmen' ORDER BY id DESC LIMIT 1")[0] || {}).detail || '{}');
 ok(Array.isArray(det.shots) && det.ante > 0, '注單明細有每一手射門', det);
 console.log('page errors', errs);
