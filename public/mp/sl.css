@@ -1,0 +1,44 @@
+/* 射龍門：沿用 mp.css，另外加門柱、押注面板 */
+body.sl #pick{background:radial-gradient(ellipse at 50% 35%,#6b2016,#140604 72%)}
+body.sl .felt{background:radial-gradient(ellipse at 50% 45%,#8a2a1c,#3a0e08 74%);box-shadow:inset 0 0 0 6px #2a1508,inset 0 0 0 9px #c9a54a66,0 10px 30px #0008}
+.rule p{margin:0 0 6px}
+.btn.sm{padding:6px 12px;font-size:14px}
+.center{width:64%}
+.lap{font-size:12.5px;color:#e8c9a0;min-height:17px}
+.pot{margin-top:2px;font-size:24px}
+.pot small{font-size:13px;color:#e8c9a0;font-weight:400;margin-right:4px}
+.posts{display:flex;justify-content:center;align-items:center;gap:8px;min-height:74px;margin-top:6px}
+.posts .card{width:46px;height:66px}
+.posts .slot{width:46px;height:66px;border-radius:7px;border:2px dashed #f1d27a88;display:flex;align-items:center;justify-content:center;color:#f1d27aaa;font-size:20px}
+.posts .card.mid{transform:translateY(-6px)}
+.posts .card.hit{box-shadow:0 0 0 3px #7fe0a8,0 0 18px #7fe0a8aa}
+.posts .card.bad{box-shadow:0 0 0 3px #ff6b5e,0 0 18px #ff6b5eaa}
+.phase{margin-top:6px;font-size:14.5px;min-height:40px;line-height:1.4}
+.phase b{color:#f1d27a}
+.phase .up{color:#7fe0a8;font-weight:700}.phase .down{color:#ff9d8f;font-weight:700}
+.seat{width:84px}
+.seat .av{width:42px;height:42px;font-size:18px}
+.seat.turn .av{border-color:#f1d27a;box-shadow:0 0 0 4px #f1d27a55,0 0 16px #f1d27a88;animation:pulse 1.2s ease-in-out infinite}
+.seat.out{opacity:.55}
+.seat .net{font-size:12.5px}
+.seat .ring{position:absolute;left:50%;top:21px;width:50px;height:50px;transform:translate(-50%,-50%);pointer-events:none}
+@keyframes pulse{50%{box-shadow:0 0 0 7px #f1d27a22,0 0 22px #f1d27aaa}}
+.act{margin:6px 10px 0;padding:12px;border-radius:16px;background:#0d0705ee;border:1px solid #c9a54a77}
+.act .hd{display:flex;justify-content:space-between;font-size:13.5px;color:#e8d6b8;margin-bottom:8px}
+.act .hd b{color:#f1d27a;font-size:15px}
+.act .quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.act .quick button{padding:9px 0;border-radius:9px;border:1px solid #c9a54a66;background:#2a120c;color:#f3efe2;font-size:14px;cursor:pointer}
+.act .quick button.on{background:#c9a54a;color:#1a1305;font-weight:700}
+.act input[type=range]{width:100%;margin:10px 0 4px;accent-color:#f1d27a}
+.act .amt{text-align:center;font-size:22px;font-weight:700;color:#f1d27a;font-variant-numeric:tabular-nums}
+.act .amt small{display:block;font-size:12px;color:#c9b89a;font-weight:400}
+.act .go{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-top:8px}
+.act .go.three{grid-template-columns:1fr 1.2fr 1.2fr}
+.act .go button{padding:13px 0;font-size:16px;border-radius:12px}
+.btn.shoot{background:linear-gradient(180deg,#ffd76a,#d99a20);color:#2a1300}
+.btn.pass{background:#3a2a24;color:#f3efe2}
+.rulebox{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:20px;z-index:6}
+.rulebox .in{max-width:420px;background:#1c0b07;border:1px solid #c9a54a77;border-radius:16px;padding:18px;font-size:14px;line-height:1.7;color:#e6dccb}
+.rulebox .in h3{color:#f1d27a;margin-bottom:8px}
+.rulebox .in .btn{margin-top:10px;width:100%}
+@media (max-height:700px){.felt{min-height:300px}.posts{min-height:66px}.posts .card,.posts .slot{width:40px;height:58px}}

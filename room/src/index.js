@@ -4,8 +4,10 @@
 // 帳的規則（Jay 2026-12-15）：真人之間的輸贏直接轉給贏家；抽水＝玩家輸的錢、照占成分；AI＝大股東（莊家），跟 AI 的輸贏照占成分。
 import { DurableObject } from 'cloudflare:workers';
 import { HILO } from './games/hilo.js';
+import { SL, shuffled, postKind, pairSides, lossMult, betRange, judge, aiDecide } from './games/shelongmen.js';
 
-const GAMES = { hilo: HILO };
+const GAMES = { hilo: HILO, sl: SL };
+const IN_HAND = ['turn', 'reveal', 'settling']; // 輪流制遊戲（射龍門）一局進行中：不能進出、不能換 AI
 const WAIT_AI_MS = 30000; // 只有一個真人等 30 秒沒人進來就派 AI（Jay 12/15）。環境變數 MP_AI=1 才開，預設關（12/15 補位揭露方式還沒定案）
 const AWAY_KICK_MS = 20000; // 斷線超過 20 秒：自動離桌、籌碼退回
 // 補位的系統玩家：外觀跟真人一樣（Jay 12/15：不能標「電腦」），名字也照真人的遮罩格式；規則說明裡有寫「座位可能由系統玩家補位」。
@@ -109,7 +111,25 @@ export class Table extends DurableObject {
     const s = this.st;
     return { t: 'state', now: Date.now(), me: acc, game: s.mode, ante: s.ante, phase: s.phase, phaseEnd: s.phaseEnd || 0, round: s.round, rake: this.G().rakePct,
       seats: s.seats.map((x) => ({ id: x.sid, name: x.name, chips: x.chips, away: !!x.away, me: x.acc === acc && !x.ai, leaving: !!x.leaving })),
-      last: s.last || null };
+      last: s.last || null, hand: this.G().turnBased ? this.handView(acc) : undefined };
+  }
+  // 射龍門：一局進行中給畫面的資料。第三張只有開出來之後才給；誰都看不到還沒開的牌。
+  handView(acc) {
+    const s = this.st, h = s.h;
+    if (!h) return null;
+    const c = h.cur, G = this.G();
+    const sid = (a) => (s.seats.find((x) => !x.ai && x.acc === a) || {}).sid;
+    const mine = sid(acc);
+    const cur = c ? { sid: c.sid, posts: c.posts, kind: c.kind, sides: c.kind === 'pair' ? pairSides(c.posts[0]) : null, deadline: s.phase === 'turn' ? s.phaseEnd : 0,
+      act: c.act || null, third: s.phase === 'reveal' && c.act && c.act.bet ? c.third : null, res: s.phase === 'reveal' ? c.res || null : null, delta: s.phase === 'reveal' && c.delta != null ? c.delta / 100 : null } : null;
+    let my = null;
+    if (c && s.phase === 'turn' && c.sid === mine) {
+      const seat = s.seats.find((x) => x.sid === mine);
+      const r = this.range(seat, c.kind);
+      my = { min: r.min / 100, max: r.max / 100, mult: lossMult(c.kind), rake: G.rakePct };
+    }
+    return { pot: h.pot / 100, lap: h.lap, maxLaps: G.maxLaps, order: h.order, cur, my,
+      nets: Object.fromEntries(h.order.map((k) => { const p = h.parts[k]; return [k, (p.out - p.rake - p.inn) / 100]; })), log: h.log.slice(-6) };
   }
   broadcast() { for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a) this.send(ws, this.view(a.acc)); } }
   async arm(ms) { this.st.alarmAt = Date.now() + ms; await this.ctx.storage.setAlarm(this.st.alarmAt); }
@@ -145,7 +165,11 @@ export class Table extends DurableObject {
     const a = ws.deserializeAttachment(); if (!a || !this.st) return;
     let m; try { m = JSON.parse(msg); } catch { return; }
     const seat = this.st.seats.find((s) => !s.ai && s.acc === a.acc);
-    if (m.t === 'ping') return this.send(ws, { t: 'pong', now: Date.now() });
+    if (m.t === 'ping') { // 順便當保險：計時早就到了卻沒被叫醒（鬧鐘遺失），在這裡補跑
+      this.send(ws, { t: 'pong', now: Date.now() });
+      if (this.st.phaseEnd && Date.now() > this.st.phaseEnd + 3000 && !this.posting) await this.step(false);
+      return;
+    }
     if (m.t === 'hello') return this.send(ws, this.view(a.acc));
     if (m.t === 'emo' && seat && typeof m.k === 'string' && m.k.length <= 8) {
       const now = Date.now(); if (now - (seat.emoAt || 0) < 1500) return; seat.emoAt = now;
@@ -154,8 +178,18 @@ export class Table extends DurableObject {
     }
     if (m.t === 'leave' && seat) {
       seat.leaving = true;
-      if (this.st.phase !== 'settling') await this.removeHuman(seat, '你已離桌');
+      if (!IN_HAND.includes(this.st.phase)) await this.removeHuman(seat, '你已離桌');
+      else for (const w of this.socketsOf(seat.acc)) this.send(w, { t: 'note', msg: '這一局結束後離桌（輪到你會自動不射）' });
       await this.step(true);
+      return;
+    }
+    if ((m.t === 'shoot' || m.t === 'pass') && seat && this.G().turnBased) {
+      const c = this.st.h && this.st.h.cur;
+      if (this.st.phase !== 'turn' || !c || c.sid !== seat.sid || c.act) return;
+      const err = this.apply(seat, m.t === 'pass' ? { pass: true } : { pass: false, amt: Number(m.amt), side: m.side });
+      if (err) return this.send(ws, { t: 'note', msg: err });
+      await this.save(); this.broadcast();
+      await this.arm(Math.max(50, this.st.phaseEnd - Date.now()));
     }
   }
   async webSocketClose(ws) { await this.gone(ws); }
@@ -186,6 +220,7 @@ export class Table extends DurableObject {
     const s = this.st, G = this.G(), now = Date.now();
     // 先把上一局沒寫成功的結算補寫
     if (s.pending) {
+      if (this.posting) return; // 結算正在送，別重送
       const r = await this.pages('/mp/round', s.pending);
       if (!r.ok && !r.dup) { await this.save(); this.broadcast(); return this.arm(5000); }
       if (r.chips) for (const x of s.seats) if (!x.ai && r.chips[x.acc] != null) x.chips = r.chips[x.acc];
@@ -194,7 +229,7 @@ export class Table extends DurableObject {
       if (s.phase === 'settling') s.phase = 'show';
     }
     // 斷線太久、要離桌的、籌碼不夠的真人：離桌（開牌結果還在播的時候不動，讓大家看完）
-    if (s.phase !== 'show' || now >= (s.phaseEnd || 0)) {
+    if (!IN_HAND.includes(s.phase) && (s.phase !== 'show' || now >= (s.phaseEnd || 0))) {
       for (const x of [...s.seats]) {
         if (x.ai) continue;
         const why = x.leaving ? '你已離桌' : x.away && now - x.away >= AWAY_KICK_MS ? '斷線太久，已自動離桌' : x.chips < s.ante ? '籌碼不足，已自動離桌，剩下的籌碼已退回額度' : null;
@@ -202,13 +237,12 @@ export class Table extends DurableObject {
       }
     }
     const humans = this.humans();
-    if (!humans.length) { // 沒有真人：AI 也走，桌子收掉
+    if (!humans.length && !IN_HAND.includes(s.phase)) { // 沒有真人：AI 也走，桌子收掉
       s.seats = []; s.phase = 'idle'; s.waitSince = 0;
       await this.save(); await this.ctx.storage.deleteAlarm(); s.alarmAt = 0;
       return;
     }
     // 真人夠了，AI 退場（開牌結果播完才退）
-    if (humans.length >= G.minPlayers && s.phase !== 'show') s.seats = s.seats.filter((x) => !x.ai);
     const players = s.seats.filter((x) => x.ai || !x.away);
     if (s.phase === 'wait' || s.phase === 'idle') {
       if (players.length >= G.minPlayers) { s.phase = 'bet'; s.phaseEnd = now + G.betMs; s.waitSince = 0; }
@@ -218,18 +252,60 @@ export class Table extends DurableObject {
       }
     } else if (s.phase === 'bet') {
       if (players.length < G.minPlayers) { s.phase = 'wait'; s.waitSince = s.waitSince || now; }
-      else if (now >= s.phaseEnd) await this.deal();
+      else if (now >= s.phaseEnd) { if (G.turnBased) await this.startHand(); else await this.deal(); }
+    } else if (s.phase === 'turn') {
+      if (now >= s.phaseEnd) {
+        const c = s.h.cur, seat = s.seats.find((x) => x.sid === c.sid);
+        if (seat && seat.ai) { // aiDecide 回的金額是「分」，apply 收的是點數
+          const d = aiDecide(c.posts, s.h.pot, Math.round(s.ante * 100), Math.round(seat.chips * 100), G.rakePct);
+          if (this.apply(seat, d.pass ? d : { ...d, amt: d.amt / 100 })) this.apply(seat, { pass: true });
+        }
+        else this.apply(seat, { pass: true, timeout: true });
+      }
+    } else if (s.phase === 'reveal') {
+      if (now >= s.phaseEnd) { if (s.h.pot <= 0) await this.endHand(); else await this.nextTurn(); }
     } else if (s.phase === 'show') {
-      if (now >= s.phaseEnd) { s.phase = players.length >= G.minPlayers ? 'bet' : 'wait'; s.phaseEnd = now + G.betMs; if (s.phase === 'wait') s.waitSince = now; }
+      if (now >= s.phaseEnd) { this.aiChurn(); const pl = s.seats.filter((x) => x.ai || !x.away); s.phase = pl.length >= G.minPlayers ? 'bet' : 'wait'; s.phaseEnd = now + G.betMs; if (s.phase === 'wait') s.waitSince = now; }
     }
     await this.save();
     this.broadcast();
     // 下一次叫醒
     const next = [];
-    if (s.phase === 'bet' || s.phase === 'show') next.push(s.phaseEnd - now);
+    if (['bet', 'show', 'turn', 'reveal'].includes(s.phase)) next.push(s.phaseEnd - now);
     if (s.phase === 'wait' && s.waitSince && this.env.MP_AI === '1') next.push(s.waitSince + WAIT_AI_MS - now);
     for (const x of s.seats) if (!x.ai && x.away) next.push(x.away + AWAY_KICK_MS - now);
     if (next.length) await this.arm(Math.max(50, Math.min(...next)));
+  }
+
+  // 系統玩家進出（Jay 12/15：要像真人一樣陸續進出，不要一次全來、全走）。每局結束時跑一次：
+  //   只剩一個真人：等 30 秒先來 1 個，下一局再來 1 個（至少要 2 個，Jay 12/15），之後可能再來到 3～4 個；
+  //   之後隔 5～12 局走掉其中一個（隨機挑，但不會少於 2 個），再隔 1～3 局又有人進來，一直這樣輪。
+  //   真人有 2 個以上：每局走掉 1 個系統玩家，直到走光。
+  // 節奏每桌隨機，不會每次一樣。系統玩家照一般打法玩，看不到任何真人看不到的牌，也不影響發牌。
+  aiChurn() {
+    const s = this.st, ais = s.seats.filter((x) => x.ai), humans = this.humans().length;
+    const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    if (this.env.MP_AI !== '1' || humans === 0) return;
+    if (humans >= 2) { if (ais.length) this.dropAi(); s.aiPlan = null; return; }
+    if (!ais.length) return; // 第一個系統玩家要等 30 秒（step 的 wait 處理）
+    const FLOOR = 2, top = () => ri(3, Math.min(4, this.G().maxSeats - 1));
+    if (!s.aiMax) s.aiMax = top();
+    if (ais.length < FLOOR) { if (s.seats.length < this.G().maxSeats) this.addAi(); s.aiPlan = null; return; } // 不夠 2 個：這局結束就補
+    if (!s.aiPlan) s.aiPlan = ais.length < s.aiMax ? { add: true, in: ri(1, 3) } : { add: false, in: ri(5, 12) };
+    s.aiPlan.in -= 1;
+    if (s.aiPlan.in > 0) return;
+    if (s.aiPlan.add && ais.length < s.aiMax && s.seats.length < this.G().maxSeats) this.addAi();
+    else if (!s.aiPlan.add && ais.length > FLOOR) this.dropAi();
+    const n = s.seats.filter((x) => x.ai).length;
+    if (n < s.aiMax && rnd() < 0.6) s.aiPlan = { add: true, in: ri(1, 3) };
+    else s.aiPlan = n > FLOOR ? { add: false, in: ri(5, 12) } : { add: true, in: ri(1, 3) };
+    if (rnd() < 0.15) s.aiMax = top(); // 偶爾換一下這桌熱鬧的程度
+  }
+  dropAi() {
+    const ais = this.st.seats.filter((x) => x.ai);
+    if (!ais.length) return;
+    const x = ais[Math.floor(rnd() * ais.length)];
+    this.st.seats = this.st.seats.filter((y) => y !== x);
   }
 
   addAi() {
@@ -247,29 +323,126 @@ export class Table extends DurableObject {
     const rid = `${s.mode}-${s.table}-${s.round}-${Date.now().toString(36)}`;
     const { pot, out } = G.deal(parts.map((x) => ({ id: x.sid, ai: !!x.ai })), s.ante, rnd);
     // 抽水：贏家贏到的錢（不含自己的底注）× 5%
-    const res = out.map((o) => { const seat = parts.find((x) => x.sid === o.id); const won = Math.max(0, o.gross - o.stake); const rake = r2(won * G.rakePct / 100); return { o, seat, rake, payout: r2(o.gross - rake), net: r2(o.gross - rake - o.stake) }; });
-    // 算莊家的部分（house）：真人自己付的抽水＋分攤到他身上的 AI 輸贏。AI＝大股東，AI 的抽水是自己付給自己，不算。
-    const aiGross = r2(res.filter((x) => x.seat.ai).reduce((t, x) => t + x.o.gross - x.o.stake, 0)); // 正數＝AI 贏
-    const hs = res.filter((x) => !x.seat.ai);
-    const before = (x) => x.net + x.rake; // 抽水前的輸贏
+    const rows = out.map((o) => { const seat = parts.find((x) => x.sid === o.id); const won = Math.max(0, o.gross - o.stake); const rake = seat.ai ? 0 : r2(won * G.rakePct / 100);
+      return { seat, id: o.id, stake: o.stake, gross: o.gross, rake, detail: { card: o.card, win: o.win, rake, pot, players: parts.length, ai: parts.filter((p) => p.ai).length, table: s.table.slice(-6), round: s.round } }; });
+    // 本機先更新籌碼（畫面用）；信用盤寫成功後再用信用盤回來的數字對齊
+    for (const x of rows) x.seat.chips = r2(x.seat.chips - x.stake + x.gross - x.rake);
+    s.last = { round: s.round, pot, hands: rows.map((x) => { const o = out.find((y) => y.id === x.id); return { id: x.id, card: o.card, win: o.win, net: r2(x.gross - x.rake - x.stake), rake: x.rake }; }) };
+    await this.settle(rid, rows, { game: s.mode, ante: s.ante, pot, hands: s.last.hands });
+  }
+
+  // 一局結算（各遊戲共用）。rows：[{ seat, stake（這局放出去的）, gross（拿回來的，未扣抽水）, rake, detail }]
+  // 算莊家的部分（house）：真人自己付的抽水＋分攤到他身上的 AI 輸贏。AI＝大股東，AI 不抽水。
+  // AI 贏（aiGross > 0）就攤給這局輸錢的真人（照輸的比例），AI 輸就攤給贏錢的真人。
+  async settle(rid, rows, result) {
+    const s = this.st, G = this.G();
+    const aiGross = r2(rows.filter((x) => x.seat.ai).reduce((t, x) => t + x.gross - x.stake, 0));
+    const hs = rows.filter((x) => !x.seat.ai);
+    const before = (x) => x.gross - x.stake;
     const base = aiGross > 0 ? hs.map((x) => Math.max(0, -before(x))) : hs.map((x) => Math.max(0, before(x)));
     const tot = base.reduce((a, b) => a + b, 0);
-    const results = hs.map((x, i) => ({ acc: x.seat.acc, stake: x.o.stake, payout: x.payout, house: r2(x.rake + (tot > 0 ? aiGross * base[i] / tot : 0)),
-      detail: { card: x.o.card, win: x.o.win, rake: x.rake, pot, players: parts.length, ai: parts.filter((p) => p.ai).length, table: s.table.slice(-6), round: s.round } }));
-    // 本機先更新籌碼（畫面用）；信用盤寫成功後再用信用盤回來的數字對齊
-    for (const x of res) x.seat.chips = r2(x.seat.chips - x.o.stake + x.payout);
-    for (const x of s.seats) if (x.ai && x.chips < s.ante) x.chips = r2(s.ante * 20); // AI 用平台的錢，不會沒錢
-    s.last = { round: s.round, pot, hands: res.map((x) => ({ id: x.o.id, card: x.o.card, win: x.o.win, net: x.net, rake: x.rake })) };
+    const results = hs.map((x, i) => ({ acc: x.seat.acc, stake: r2(x.stake), payout: r2(x.gross - x.rake), house: r2(x.rake + (tot > 0 ? aiGross * base[i] / tot : 0)), detail: x.detail }));
+    for (const x of s.seats) if (x.ai && x.chips < s.ante * 3) x.chips = r2(s.ante * 20); // AI 用平台的錢，不會沒錢
     s.phase = 'settling'; s.phaseEnd = Date.now() + G.showMs;
-    s.pending = { game: s.game, table: s.table, pool: s.pool, round_id: rid, results, ai: parts.some((p) => p.ai) ? { net: aiGross, rake: 0 } : null,
-      result: { game: s.mode, ante: s.ante, pot, hands: s.last.hands } };
+    s.pending = { game: s.game, table: s.table, pool: s.pool, round_id: rid, results, ai: rows.some((x) => x.seat.ai) ? { net: aiGross, rake: 0 } : null, result };
     await this.save();
     this.broadcast();
-    const r = await this.pages('/mp/round', s.pending);
+    this.posting = true;
+    let r;
+    try { r = await this.pages('/mp/round', s.pending); } finally { this.posting = false; }
     if (r.ok || r.dup) {
       if (r.chips) for (const x of s.seats) if (!x.ai && r.chips[x.acc] != null) x.chips = r.chips[x.acc];
       for (const k of r.kick || []) { const x = s.seats.find((y) => !y.ai && y.acc === k); if (x) x.leaving = true; }
       s.pending = null; s.phase = 'show';
     }
+  }
+
+  // ===== 射龍門（輪流制）=====
+  range(seat, kind) {
+    const s = this.st, h = s.h, anteC = Math.round(s.ante * 100), chipsC = Math.round(seat.chips * 100);
+    return betRange(h.pot, anteC, chipsC, kind);
+  }
+  async startHand() {
+    const s = this.st, G = this.G(), anteC = Math.round(s.ante * 100);
+    const parts = s.seats.filter((x) => (x.ai || (!x.away && !x.leaving)) && Math.round(x.chips * 100) >= anteC);
+    if (parts.length < G.minPlayers) { s.phase = 'wait'; s.waitSince = Date.now(); return; }
+    s.round += 1;
+    const k = s.round % parts.length; // 每局換人先射
+    const order = [...parts.slice(k), ...parts.slice(0, k)].map((x) => x.sid);
+    for (const x of parts) x.chips = r2(x.chips - s.ante);
+    s.h = { rid: `${s.mode}-${s.table}-${s.round}-${Date.now().toString(36)}`, order, pot: anteC * parts.length, pot0: anteC * parts.length, lap: 1, idx: -1, cur: null, log: [],
+      parts: Object.fromEntries(order.map((sid) => [sid, { inn: anteC, out: 0, rake: 0, shots: [] }])) };
+    await this.nextTurn();
+  }
+  async nextTurn() {
+    const s = this.st, G = this.G(), h = s.h, now = Date.now();
+    h.idx += 1;
+    if (h.idx >= h.order.length) { h.idx = 0; h.lap += 1; }
+    if (h.lap > G.maxLaps) return this.endHand();
+    const sid = h.order[h.idx], seat = s.seats.find((x) => x.sid === sid);
+    const deck = shuffled(rnd);
+    const posts = [deck[0], deck[1]], kind = postKind(posts[0], posts[1]);
+    h.cur = { sid, posts, third: deck[2], kind, act: null, res: null, delta: null };
+    const r = seat ? this.range(seat, kind) : { min: 1, max: 0 };
+    if (kind === 'adj' || r.max < r.min || r.max <= 0) {
+      h.cur.act = { pass: true, auto: kind === 'adj' ? 'adj' : 'poor' };
+      h.log.push({ sid, posts, auto: h.cur.act.auto });
+      s.phase = 'reveal'; s.phaseEnd = now + G.passMs + (kind === 'adj' ? 600 : 0);
+      return;
+    }
+    s.phase = 'turn';
+    s.phaseEnd = now + (seat.ai ? G.aiMs + Math.floor(rnd() * 1200) : seat.away || seat.leaving ? 900 : G.turnMs);
+  }
+  // 射或不射（真人按鈕、時間到、系統玩家都走這裡）。回傳錯誤訊息或 null。
+  apply(seat, d) {
+    const s = this.st, G = this.G(), h = s.h, c = h.cur, now = Date.now();
+    const part = h.parts[c.sid];
+    if (d.pass || !seat) {
+      c.act = { pass: true, timeout: !!d.timeout };
+      h.log.push({ sid: c.sid, posts: c.posts, pass: true });
+      s.phase = 'reveal'; s.phaseEnd = now + G.passMs;
+      return null;
+    }
+    const { min, max } = this.range(seat, c.kind);
+    const amt = Math.round(Number(d.amt) * 100);
+    if (!(amt >= min && amt <= max)) return `押注要在 ${min / 100}～${max / 100} 之間`;
+    let side = null;
+    if (c.kind === 'pair') { side = d.side; if (!pairSides(c.posts[0]).includes(side)) return '請選猜大或猜小'; }
+    const j = judge(c.posts, c.third, side);
+    let delta;
+    if (j.res === 'win') {
+      const rake = seat.ai ? 0 : Math.round(amt * G.rakePct / 100);
+      h.pot -= amt; part.out += amt; part.rake += rake; delta = amt - rake;
+    } else {
+      const loss = amt * j.mult;
+      h.pot += loss; part.inn += loss; delta = -loss;
+    }
+    seat.chips = r2(seat.chips + delta / 100);
+    c.act = { bet: amt / 100, side }; c.res = j.res; c.delta = delta;
+    part.shots.push({ p: c.posts, c: c.third, bet: amt / 100, side, res: j.res, d: delta / 100, lap: h.lap });
+    h.log.push({ sid: c.sid, posts: c.posts, third: c.third, bet: amt / 100, side, res: j.res, d: delta / 100 });
+    s.phase = 'reveal'; s.phaseEnd = now + G.revealMs;
+    return null;
+  }
+  async endHand() {
+    const s = this.st, h = s.h;
+    const refund = h.pot;
+    if (refund > 0) { // 繞 5 圈還沒射光：剩下的底池平均退回這一局的每個人（除不盡的 1 分給先射的人）
+      const n = h.order.length, each = Math.floor(refund / n), rem = refund - each * n;
+      h.order.forEach((sid, i) => { const share = each + (i < rem ? 1 : 0); h.parts[sid].out += share; h.parts[sid].refund = share;
+        const seat = s.seats.find((x) => x.sid === sid); if (seat) seat.chips = r2(seat.chips + share / 100); });
+      h.pot = 0;
+    }
+    const nAi = h.order.filter((sid) => (s.seats.find((x) => x.sid === sid) || {}).ai).length;
+    const rows = h.order.map((sid) => {
+      const p = h.parts[sid], seat = s.seats.find((x) => x.sid === sid);
+      return { seat, id: sid, stake: p.inn / 100, gross: p.out / 100, rake: p.rake / 100,
+        detail: { ante: s.ante, pot0: h.pot0 / 100, shots: p.shots, refund: (p.refund || 0) / 100, rake: p.rake / 100, laps: Math.min(h.lap, this.G().maxLaps), players: h.order.length, ai: nAi, table: s.table.slice(-6), round: s.round } };
+    }).filter((x) => x.seat);
+    s.last = { round: s.round, sl: true, refund: refund / 100, laps: Math.min(h.lap, this.G().maxLaps), nets: rows.map((x) => ({ id: x.id, net: r2(x.gross - x.rake - x.stake) })) };
+    const rid = h.rid;
+    s.h = null;
+    await this.settle(rid, rows, { game: s.mode, ante: s.ante, pot0: rows.length * s.ante, refund: refund / 100, players: rows.length });
+
   }
 }
