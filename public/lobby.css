@@ -162,4 +162,4 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
   .lby-rail { grid-auto-columns: calc((100% - 80px) / 6); }
 }
 @media (prefers-reduced-motion: reduce) { .lby *, .lby *::before, .lby *::after { animation: none !important; transition: none !important; } }
-@media (max-width: 360px) { .hs-txt h2 { font-size: 18px; } .hs-txt { width: calc(54% - 14px); } .hs-card { width: 42%; } }
+@media (max-width: 360px) { .hs-txt h2 { font-size: 18px; } .hs-card { width: 42%; } }
