@@ -6,7 +6,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { boss, A, B } = await setup();
 const balA0 = (await A('/me')).account.balance, balB0 = (await B('/me')).account.balance;
 const lobby = await A('/lobby');
-ok(lobby.cats.includes('多人遊戲') && lobby.games.some((g) => g.id === 'mp-hilo' && g.cat === 5 && g.live) && lobby.games.filter((g) => (g.also || []).includes(5)).length === 3, '大廳有多人遊戲分類、測試桌與賽馬三款');
+ok(lobby.cats.includes('多人遊戲') && lobby.games.some((g) => g.id === 'mp-hilo' && g.cat === 5 && g.live) && !lobby.games.some((g) => (g.also || []).includes(5)), '大廳有多人遊戲分類與測試桌（賽馬三款不掛多人）');
 const la = await A('/game/launch', { game_id: 'mp-hilo' }); ok(la.ok && la.url.includes('/mp/index.html') && la.url.includes('op_url'), '開遊戲網址', la);
 const browser = await chromium.launch();
 const mk = async () => { const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true }); return ctx.newPage(); };

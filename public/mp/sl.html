@@ -4,40 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#020806">
 <title>射龍門</title>
-<link rel="stylesheet" href="/mp/mp.css?v=2">
-<link rel="stylesheet" href="/mp/sl.css?v=1">
+<link rel="stylesheet" href="sl.css?v=6">
 </head>
-<body class="sl">
-<div id="app">
-  <section id="pick" class="screen">
-    <h1>射龍門</h1>
-    <div class="rule">
-      <p>開局每人放一份底注進底池，照座位輪流射門。輪到你時發兩張門柱，你可以不射，或押「底注～整個底池」之間的金額。</p>
-      <p>第三張落在兩柱中間＝射中，從底池拿走押注（贏的錢抽 5%）；跟門柱同點＝撞柱，押注 2 倍進底池；其他＝射出，押注進底池。</p>
-      <p>門柱相鄰自動過。門柱同點改猜大或小，猜中拿走押注；第三張又同點（三條）押注 3 倍進底池。</p>
-      <p>底池射光就開下一局；繞 5 圈沒射光，剩下的平均退回。A 最小、K 最大。桌上座位可能由系統玩家補位。</p>
-    </div>
-    <div id="tiers" class="tiers"></div>
-    <div id="pmsg" class="pmsg"></div>
-  </section>
-  <section id="table" class="screen hidden">
-    <div class="top"><span id="tinfo"></span><span class="sp"></span><button id="rules" class="btn ghost sm">規則</button><button id="leave" class="btn ghost sm">離桌</button></div>
-    <div class="felt">
-      <div id="seats"></div>
-      <div class="center">
-        <div id="lap" class="lap"></div>
-        <div id="pot" class="pot"></div>
-        <div id="posts" class="posts"></div>
-        <div id="phase" class="phase"></div>
-      </div>
-    </div>
-    <div id="act" class="act hidden"></div>
-    <div class="emos" id="emos"></div>
-    <div id="toast" class="toast hidden"></div>
-    <div id="rulebox" class="rulebox hidden"></div>
-  </section>
+<body>
+<div id="stage">
+  <div id="scene"></div><div id="felt"></div><div id="print"><b>射 龍 門</b></div><div id="vig"></div>
+  <div id="slot"></div><div id="lapTag"></div><div id="cards"></div><div id="betTag"></div>
+  <div id="pot"><div class="pile"></div><div class="amt"></div></div>
+  <div id="seats"></div><div id="burst"></div><div id="banner"></div>
+  <div id="top"><span class="ttl" id="ttl">射龍門<small id="tinfo"></small></span>
+    <button class="tb" id="logB">紀錄</button><button class="tb" id="rulesB">規則</button><button class="tb" id="sndB">音效 開</button><button class="tb" id="leaveB">離桌</button><button class="tb" id="bal">0</button></div>
+  <div id="info"><div id="clock"></div><div id="msg"></div></div>
+  <div id="side"></div>
+  <div id="act"></div>
+  <button class="tb" id="emoB" aria-label="表情">😀</button><div id="emos"></div>
+  <aside class="panel" id="rules"><header>遊戲規則<button class="tb" data-close>✕</button></header><div class="body" id="rulesBody"></div></aside>
+  <aside class="panel" id="logs"><header>這一局紀錄<button class="tb" data-close>✕</button></header><div class="body" id="logBody"></div></aside>
+  <div id="toast"></div>
+  <div id="cover"><button class="tb" id="cBack">‹ 回大廳</button><button class="tb" id="cRules">規則</button>
+    <h1>射龍門</h1><div class="orn">♠ ♥ ♣ ♦</div><p>多人搶底池 · 最多 5 人同桌 · 可咪牌</p><div class="tiers" id="tiers"></div><div class="note" id="pnote"></div></div>
 </div>
-<script src="/mp/sl.js?v=2" type="module"></script>
+<script src="sl.js?v=7" type="module"></script>
 </body>
 </html>

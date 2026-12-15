@@ -4,7 +4,7 @@
 //     門柱不同點、中間有空格：第三張落在中間＝射中，從底池拿走押注（抽 5%）；跟門柱同點＝撞柱，押注 2 倍進底池；其他＝射出，押注進底池。
 //     門柱相鄰（例 5、6）：自動過。
 //     門柱同點：改猜大或小，猜中從底池拿走押注（抽 5%）；第三張又同點（三條）＝押注 3 倍進底池；猜錯押注進底池。一對 A 只能猜大、一對 K 只能猜小。
-//   底池被射光就結束這一局，大家重放底注開下一局。繞 5 圈還沒射光，剩下的底池平均退回這一局的每個人。
+//   底池被射光就結束這一局，大家重放底注開下一局（Jay 12/15：不限圈數，一直輪到清池；50 圈保險才平均退回）。
 //   押注上限另外受「自己的籌碼 ÷ 2」（同點 ÷ 3）限制，撞柱一定付得出來。
 // 牌：0..51，點數 = c % 13 + 1（A＝1 最小，K＝13 最大），花色 = floor(c / 13)。每次射門都用一副新洗的 52 張。
 // 金額一律用「分」（整數）算，避免小數誤差。
@@ -12,15 +12,21 @@ export const SL = {
   id: 'sl',
   name: '射龍門',
   turnBased: true,
-  maxSeats: 8,
+  maxSeats: 5, // Jay 12/15：一桌最多 5 人
   minPlayers: 2,
-  betMs: 4000, // 下一局倒數
-  showMs: 5000, // 一局結束後停留
+  // 節奏（Jay 12/15 嫌太快看不清楚，全部放慢）
+  betMs: 5000, // 下一局倒數
+  showMs: 6500, // 一局結束後停留
+  dealMs: 2600, // 發門柱＋翻開的動畫時間：這段時間不算思考時間，也不會先開第三張（Jay 12/15 開牌順序）
+  sideMs: 4000, // 每一手發門柱前：下旁注的時間（發牌前看不到牌）
   turnMs: 15000, // 輪到真人可以想多久，超過就當不射
-  aiMs: 1600, // 系統玩家想一下再決定（看起來自然；不影響結果）
-  revealMs: 2600, // 開第三張後停留
-  passMs: 1300, // 不射／相鄰自動過停留
-  maxLaps: 5,
+  aiMs: 3000, // 系統玩家想一下再決定（看起來自然；不影響結果）
+  squeezeMs: 8000, // 押了之後咪牌（射門的人自己掀第三張，同桌同步看），時間到自動翻（Jay 12/15）
+  aiSqueezeMs: 3600, // 系統玩家咪牌（從左下角慢慢掀）
+  revealMs: 3800, // 翻開後停留（看清楚結果、旁注派彩）
+  passMs: 3000, // 不射／相鄰自動過：照樣翻開第三張（旁注要用），停留
+  sideMax: 10, // 每種旁注每手最多押幾份底注
+  maxLaps: 50, // Jay 12/15：無限圈直到底池清空；50 圈只是防止整桌卡死的保險（實際上幾乎不會到）
   rakePct: 5, // 射中贏的錢抽 5%（Jay 12/15）
 };
 
@@ -86,3 +92,48 @@ export function aiDecide(posts, potC, anteC, chipsC, rakePct) {
   return { pass: false, amt: max, side };
 }
 
+
+// ===== 旁注（平台坐莊；每一手發門柱前下注，看不到牌）=====
+// Jay 12/15 定這三種（賠率 Jay 定，整副 52 張列舉算的玩家 RTP 寫在後面）：
+//   pair 門柱對子：兩張門柱同點 1 賠 11（70.6%）
+//   hand 三張牌型（門柱＋第三張，只賠最大的）：同花順 40／三條 30／順子 5（Q-K-A、A-2-3 都算）／同花 4（60.5%）
+//   big／small 柱和大小：兩張門柱點數加起來（A=1…K=13）15～26 大、2～13 小、14 通殺，1 賠 1（92.3%）
+// 不管射門的人射不射，第三張都會翻開，牌型用三張牌結算。
+export const SIDES = [
+  { id: 'pair', name: '門柱對子', pay: 11 },
+  { id: 'hand', name: '牌型', pays: { sf: 40, t3: 30, st: 5, fl: 4 } },
+  { id: 'big', name: '柱和大', pay: 1 },
+  { id: 'small', name: '柱和小', pay: 1 },
+];
+export const HAND_NAME = { sf: '同花順', t3: '三條', st: '順子', fl: '同花' };
+export function handType(cards) {
+  const r = cards.map(rankOf).sort((a, b) => a - b), su = cards.map((c) => Math.floor(c / 13));
+  const fl = su[0] === su[1] && su[1] === su[2], uniq = new Set(r).size;
+  const st = (uniq === 3 && r[2] - r[0] === 2) || (r[0] === 1 && r[1] === 12 && r[2] === 13);
+  if (fl && st) return 'sf';
+  if (uniq === 1) return 't3';
+  if (st) return 'st';
+  if (fl) return 'fl';
+  return null;
+}
+// 這一種旁注贏了賠幾倍（不含本金）；輸回 0。回傳 { m, tag }
+export function sideWin(id, posts, third) {
+  const a = rankOf(posts[0]), b = rankOf(posts[1]), sum = a + b;
+  if (id === 'pair') return { m: a === b ? 11 : 0 };
+  if (id === 'big') return { m: sum >= 15 ? 1 : 0 };
+  if (id === 'small') return { m: sum <= 13 ? 1 : 0 };
+  if (id === 'hand') { const t = handType([posts[0], posts[1], third]); return { m: t ? SIDES[1].pays[t] : 0, tag: t }; }
+  return { m: 0 };
+}
+// 只看門柱就能定的旁注（門柱一翻開就結算）
+export const POST_ONLY = ['pair', 'big', 'small'];
+// 結算一個人這一手的旁注。bets：{ id: 分 }。only：只算這幾種。回傳 { stake, pay（含本金，分）, items:[{id,amt,pay,tag}] }
+export function settleSide(bets, posts, third, only) {
+  let stake = 0, pay = 0; const items = [];
+  for (const [id, amt] of Object.entries(bets || {})) {
+    if (!(amt > 0) || (only && !only.includes(id))) continue;
+    const w = sideWin(id, posts, third), p = w.m > 0 ? amt + Math.floor(amt * w.m) : 0;
+    stake += amt; pay += p; items.push({ id, amt, pay: p, tag: w.tag || null });
+  }
+  return { stake, pay, items };
+}
