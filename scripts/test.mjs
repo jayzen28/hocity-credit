@@ -1,4 +1,4 @@
-// 本機流程測試：npm run dev 起來後執行 node scripts/test.mjs（需先建立 jay / Boss12345 並加 1000 萬額度）
+// 本機流程測試：npm run dev 起來後執行 node scripts/test.mjs（需先建立 jay / Boss12345 並加 1000 萬額度；.dev.vars 要有 DEMO_SLOT=1 才能用測試老虎機）
 const BASE = process.env.BASE || 'http://localhost:8788';
 let pass = 0, failN = 0;
 function client() {

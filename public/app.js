@@ -488,8 +488,6 @@ function lobbyHtml(d) {
       ${line && line.currency ? `<div class="stat"><div class="k">幣別</div><div class="v" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'}</div></div>` : ''}
     </div>
     ${d.eff_status === 'nobet' ? '<div class="card" style="border-color:var(--warn)">帳號停押中，暫時不能下注。</div>' : ''}
-    <h2>測試遊戲 <span class="muted" style="font-size:13px;font-weight:400">伺服器算結果，真的扣額度、會進注單和報表</span></h2>
-    <div class="games"><button class="game demo-tile${d.demo_maint ? ' soon' : ''}" data-demo${d.demo_maint ? ' data-maint="1"' : ''}>${d.demo_maint ? '<span class="gsoon">維護中</span>' : ''}<span class="demo-reels">7 💎 🍒</span><span class="gname">測試老虎機</span></button></div>
     ${d.cats.map((c, i) => {
       const gs = d.games.filter((g) => g.cat === i || (g.also || []).includes(i));
       if (!gs.length) return '';
@@ -506,7 +504,7 @@ function bindLobby(root) {
   root.querySelectorAll('[data-game]').forEach((b) => b.onclick = () => {
     if (S.preview) return toast('預覽模式不能進遊戲', true);
     if (b.dataset.maint) return toast('這款遊戲維護中，請稍後再來');
-    if (b.classList.contains('soon')) return toast('這款還在接錢包，先玩 NEON CITY 或測試老虎機');
+    if (b.classList.contains('soon')) return toast('這款還在接錢包，請先玩其他遊戲');
     const url = '/play?g=' + encodeURIComponent(b.dataset.game);
     const w = window.open(url, 'hcgame-' + b.dataset.game);
     if (w) { try { w.focus(); } catch {} } else location.href = url + '&s=1'; // 瀏覽器擋新分頁時，改在原頁開

@@ -796,6 +796,7 @@ route('POST', '/game/demo-slot/spin', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.must_change_pw) throw new HttpError('請先修改密碼', 403, 'must_change_pw');
   const b = await readJson(ctx.request);
+  if (ctx.env.DEMO_SLOT !== '1') throw new HttpError('找不到這款遊戲', 404); // Jay 12/15 從大廳拿掉；只留給本機測試（.dev.vars 設 DEMO_SLOT=1）
   if (gameOff(await gameSwitches(ctx.db), 'demo-slot')) throw new HttpError(MAINT_MSG('測試老虎機'), 503, 'maintenance');
   const stake = Number(b.stake);
   if (!Number.isInteger(stake) || stake < 1 || stake > LIMITS.maxBet) throw new HttpError(`每注 1～${LIMITS.maxBet.toLocaleString('en-US')} 點`);
@@ -1323,7 +1324,7 @@ route('POST', '/fx', async (ctx) => {
 const pickBet = (lim, B) => lim.bets.find((x) => Math.abs(x - B) < 1e-9); // 找回級距裡的那個數字（避免小數誤差）
 
 // ---- 遊戲開關（維護）：大股東可以關掉某一款，或一次關掉全部。關掉後不能進遊戲、不能下新的一注；已經成立的注單不受影響 ----
-const SWITCH_GAMES = () => [{ id: '*', name: '全部遊戲' }, { id: 'demo-slot', name: '測試老虎機' }, ...Object.keys(LIVE_GAMES).map((id) => ({ id, name: LIVE_GAMES[id].name }))];
+const SWITCH_GAMES = () => [{ id: '*', name: '全部遊戲' }, ...Object.keys(LIVE_GAMES).map((id) => ({ id, name: LIVE_GAMES[id].name }))];
 let SW_CACHE = null, SW_AT = 0;
 async function gameSwitches(db) {
   if (SW_CACHE && Date.now() - SW_AT < 10000) return SW_CACHE;
@@ -1417,7 +1418,7 @@ route('POST', '/game/launch', async (ctx) => {
   const b = await readJson(ctx.request);
   const g = GAMES.find((x) => x.id === b.game_id);
   if (!g || g.hidden) throw new HttpError('找不到這款遊戲', 404); // hidden＝Jay 12/15 先從信用盤大廳拿掉（連線比大小、射龍門）
-  if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，先玩 NEON CITY 或測試老虎機`, 400, 'not_live');
+  if (!LIVE_GAMES[g.id]) throw new HttpError(`${g.name} 還在接錢包，請先玩其他遊戲`, 400, 'not_live');
   if (g.test && !mpOpenFor(ctx.env, await lineInfo(ctx.db, me))) throw new HttpError(`${g.name} 還在測試中`, 400, 'not_live');
   if (gameOff(await gameSwitches(ctx.db), g.id)) throw new HttpError(MAINT_MSG(LIVE_GAMES[g.id].name), 503, 'maintenance');
   if (fixedMin(LIVE_GAMES[g.id])) { // 彩票的票價是固定點數，目前只照台幣訂；一點的價值差太多的線先不開
