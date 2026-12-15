@@ -128,8 +128,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .big:disabled{opacity:.35;filter:grayscale(.6)}
 .big small{display:block;font:600 12px system-ui;letter-spacing:0;opacity:.8;margin-top:-2px}
 /* 表情 */
-#emoB{position:absolute;right:14px;bottom:14px;z-index:30;width:52px;height:52px;border-radius:50%;font-size:26px;padding:0}
-#emos{position:absolute;right:14px;bottom:74px;z-index:31;display:grid;grid-template-columns:repeat(3,52px);gap:8px;padding:10px;border-radius:14px;background:rgba(6,10,8,.92);border:1px solid rgba(242,200,106,.5);opacity:0;pointer-events:none;transform:translateY(10px);transition:.2s}
+#emoB{position:absolute;left:706px;top:640px;z-index:30;width:46px;height:46px;font-size:23px!important;border-radius:50%;font-size:26px;padding:0}
+#emos{position:absolute;left:690px;bottom:88px;z-index:31;display:grid;grid-template-columns:repeat(3,52px);gap:8px;padding:10px;border-radius:14px;background:rgba(6,10,8,.92);border:1px solid rgba(242,200,106,.5);opacity:0;pointer-events:none;transform:translateY(10px);transition:.2s}
 #emos.on{opacity:1;pointer-events:auto;transform:none}
 #emos button{appearance:none;border:0;background:rgba(255,255,255,.06);border-radius:10px;height:48px;font-size:28px}
 /* 咪牌 */

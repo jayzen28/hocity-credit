@@ -81,8 +81,8 @@ let aiLeft = 9; for (let t = 0; t < 60 && aiLeft > 3; t++) { aiLeft = await pa.$
 // A 按離桌（這一局結束後才走），B 關頁面（斷線 20 秒自動離桌）
 const aGone = await pa.$('#cover:not(.hidden)'); console.log('A 已在選桌畫面（籌碼輸光被請離）:', !!aGone, await pa.textContent('#toast').catch(() => ''));
 if (!aGone) await pa.click('#leaveB'); await pb.context().close();
-await pa.waitForSelector('#cover:not(.hidden)', { timeout: 240000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
-for (let t = 0; t < 40; t++) { await sleep(6000); if ((await B('/me')).account.balance !== balB0 - 200) break; } // B 斷線：這一局結束後才自動離桌（節奏放慢後一局比較久）
+await pa.waitForSelector('#cover:not(.hidden)', { timeout: 900000 }); await pa.screenshot({ path: OUT + '/07_left.png' });
+for (let t = 0; t < 150; t++) { await sleep(6000); if ((await B('/me')).account.balance !== balB0 - 200) break; } // B 斷線：這一局結束後才自動離桌（節奏放慢後一局比較久）
 await sleep(3000);
 const balA1 = (await A('/me')).account.balance, balB1 = (await B('/me')).account.balance;
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);

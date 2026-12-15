@@ -101,7 +101,7 @@ async function connect() {
     const ante = DEMO_TIERS[tier] || DEMO_TIERS[0], buyin = Math.min(ante * DEMO_BX, demoBal());
     if (buyin < ante * 3) return showPick('試玩點數不夠這一桌');
     demoBal(demoBal() - buyin);
-    const { createLocalTable } = await import('./sl-local.js?v=5');
+    const { createLocalTable } = await import('./sl-local.js?v=6');
     local = createLocalTable(ante, buyin, (m) => { skew = 0; const me = m.seats.find((x) => x.me); if (me) localStorage.setItem('slDemoTable', String(me.chips)); onState(m); }, toast);
     return;
   }
@@ -139,7 +139,7 @@ const send = (o) => {
 
 // ── 畫面工具
 const POS_ME = [640, 652];
-const POS = [[245, 652], [112, 530], [112, 385], [1168, 385], [1168, 530], [1035, 652], [112, 240]]; // 自己左手邊開始順時針；下排兩位讓出自己頭像上方的旁注圈（12/15）
+const POS = [[245, 652], [112, 430], [1168, 430], [1035, 652]]; // 一桌最多 5 人（Jay 12/15）：自己左手邊開始順時針；下排兩位讓出自己頭像上方的旁注圈
 const POT = [930, 478], SHOE = [985, 300];
 const CARD_AT = { L: [468, 418], M: [598, 418], R: [728, 418] };
 const mySid = () => { const x = S && S.seats.find((y) => y.me); return x ? x.id : null; };
@@ -264,7 +264,7 @@ function onState(m) {
     seen.round = S.round; clearCards();
     if (!first) { for (const sid of h.order) if (seatPos[sid]) flyChips(seatPos[sid], POT, 2); }
   }
-  $('lapTag').textContent = h ? `第 ${Math.min(h.lap, h.maxLaps)} / ${h.maxLaps} 圈` : ''; $('lapTag').classList.toggle('on', !!h);
+  $('lapTag').textContent = h ? `第 ${h.lap} 圈` : ''; $('lapTag').classList.toggle('on', !!h);
   if (!holdReveal) drawPot(h ? h.pot : S.phase === 'show' || S.phase === 'settling' ? 0 : null, S.ante);
   if (c && turnKey !== seen.turn) { // 輪到下一個人：發兩張門柱
     seen.turn = turnKey; const inst = first; queue(() => dealPosts(c, inst));
@@ -426,7 +426,7 @@ function tick() {
   const leftMs = Math.max(0, (s.phaseEnd || 0) - now), left = Math.ceil(leftMs / 1000);
   const clock = $('clock');
   if (total && ['turn', 'bet', 'squeeze', 'side'].includes(s.phase)) { clock.className = ''; clock.textContent = left; clock.style.setProperty('--p', Math.min(1, leftMs / total) * 360 + 'deg'); }
-  else if (h) { clock.className = 'lap'; clock.innerHTML = `第${Math.min(h.lap, h.maxLaps)}<br>圈`; clock.style.setProperty('--p', (Math.min(h.lap, h.maxLaps) / h.maxLaps) * 360 + 'deg'); }
+  else if (h) { clock.className = 'lap'; clock.innerHTML = `第${h.lap}<br>圈`; clock.style.setProperty('--p', 360 + 'deg'); }
   else { clock.className = ''; clock.textContent = ''; clock.style.setProperty('--p', '0deg'); }
   // 輪到的人頭像外圈倒數
   document.querySelectorAll('.seat .av').forEach((e) => e.style.removeProperty('--p'));
@@ -451,7 +451,7 @@ function tick() {
   } else if (s.phase === 'settling') t = '結算中…';
   else if (s.phase === 'show' && s.last && s.last.sl) {
     const mine = s.last.nets.find((x) => x.id === mySid());
-    t = s.last.refund > 0 ? '繞完五圈，剩下平均退回' : '底池射光，這一局結束';
+    t = s.last.refund > 0 ? `繞完 ${s.last.laps} 圈，剩下平均退回` : '底池射光，這一局結束';
     if (mine) sub = `你這局 <span class="${mine.net >= 0 ? 'up' : 'down'}">${sgn(mine.net)}</span>`;
   }
   $('msg').innerHTML = `${t}${sub ? `<small>${sub}</small>` : ''}`;
@@ -562,7 +562,7 @@ $('rulesBody').innerHTML = `
   ${ex(mc(4), mc(10, 3), mc(12, 1), '其他點數＝<b>射出</b>，押注放進底池。')}
   ${ex(mc(6), mc(7, 3), '', '門柱相鄰（例如 6、7）：中間沒有牌，自動過。')}
   ${ex(mc(8), mc(8, 3), qm('▲▼'), '門柱同點：改<b>猜大或猜小</b>，猜中從底池拿走押注；第三張又是 8（<b>三條</b>）押注 <b>3 倍</b>進底池。一對 A 只能猜大、一對 K 只能猜小。')}
-  <h4>一局怎麼結束</h4><p>底池被射光就結束，大家重放底注開下一局。繞 5 圈還沒射光，剩下的底池平均退回這一局的每個人。</p>
+  <h4>一局怎麼結束</h4><p>不限圈數，一直輪流射到底池被射光為止，大家再重放底注開下一局。</p>
   <h4>押注上限</h4><p>最多押整個底池，也不能超過自己桌上籌碼的一半（同點時三分之一），撞柱一定付得出來。</p>
   <h4>旁注（平台坐莊）</h4><p>一局進行中隨時可以押旁注，押的是<b>下一手</b>：每一手發門柱前有 4 秒，發牌那一刻鎖住。每點一下加一份底注，每種每手最多 10 份。不管射門的人射不射，第三張都會翻開：</p>
   <table class="sb">${SIDE_HELP}</table><p>門柱一翻開就先結算門柱對子、柱和大小；第三張翻開再結算牌型。</p><p>這一局結束時還沒用到的旁注原數退回。</p>
