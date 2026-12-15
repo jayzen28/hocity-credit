@@ -415,7 +415,7 @@ function lobbyHtml(d) {
     <h2>測試遊戲 <span class="muted" style="font-size:13px;font-weight:400">伺服器算結果，真的扣額度、會進注單和報表</span></h2>
     <div class="games"><button class="game demo-tile${d.demo_maint ? ' soon' : ''}" data-demo${d.demo_maint ? ' data-maint="1"' : ''}>${d.demo_maint ? '<span class="gsoon">維護中</span>' : ''}<span class="demo-reels">7 💎 🍒</span><span class="gname">測試老虎機</span></button></div>
     ${d.cats.map((c, i) => {
-      const gs = d.games.filter((g) => g.cat === i);
+      const gs = d.games.filter((g) => g.cat === i || (g.also || []).includes(i));
       if (!gs.length) return '';
       return `<h2>${esc(c)}</h2><div class="games">${gs.map((g) => `
         <button class="game ${g.live && !g.maint ? '' : 'soon'}" data-game="${esc(g.id)}"${g.maint ? ' data-maint="1"' : ''} style="background-color:${esc(g.color)}">

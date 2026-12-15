@@ -1,0 +1,42 @@
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0a1a12;color:#f3efe2;font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+#app{height:100%;display:flex;flex-direction:column}
+.hidden{display:none!important}
+.screen{flex:1;display:flex;flex-direction:column;min-height:0}
+#pick{align-items:center;justify-content:center;padding:24px 18px;gap:18px;text-align:center;background:radial-gradient(ellipse at 50% 35%,#1d5a3c,#0a1a12 70%)}
+#pick h1{font-size:26px;letter-spacing:2px;color:#f1d27a}
+.rule{max-width:420px;font-size:14px;line-height:1.7;color:#cfd8cf}
+.tiers{display:grid;gap:12px;width:min(360px,100%)}
+.tier{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-radius:14px;border:1px solid #c9a54a66;background:linear-gradient(180deg,#173c2a,#0f2a1d);color:#fff;font-size:17px;cursor:pointer}
+.tier b{color:#f1d27a;font-size:20px}.tier small{color:#b9c6b9;font-size:13px}
+.tier:active{transform:scale(.98)}
+.pmsg{min-height:20px;color:#ffb3a8;font-size:14px}
+.btn{border:0;border-radius:10px;padding:9px 16px;font-size:15px;font-weight:600;background:#c9a54a;color:#1a1305;cursor:pointer}
+.btn.ghost{background:transparent;color:#f3efe2;border:1px solid #ffffff44}
+.top{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:14px;color:#cfd8cf}
+.sp{flex:1}
+.felt{position:relative;flex:1;margin:4px 10px;border-radius:48% / 40%;background:radial-gradient(ellipse at 50% 45%,#23794f,#0f3d27 72%);box-shadow:inset 0 0 0 6px #3b2a12,inset 0 0 0 9px #c9a54a55,0 10px 30px #0008;min-height:340px}
+.center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:60%}
+.phase{font-size:15px;color:#e9f1e9;min-height:22px}
+.pot{margin-top:6px;font-size:22px;font-weight:700;color:#f1d27a;min-height:28px}
+.seat{position:absolute;width:96px;transform:translate(-50%,-50%);text-align:center;transition:opacity .3s}
+.seat .av{width:46px;height:46px;margin:0 auto;border-radius:50%;background:#0b241a;border:2px solid #c9a54a88;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:#f1d27a}
+.seat.me .av{border-color:#7fe0a8;box-shadow:0 0 0 3px #7fe0a844}
+.seat.away{opacity:.45}
+.seat .nm{margin-top:3px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat .tag{display:inline-block;margin-left:3px;padding:0 4px;border-radius:4px;background:#ffffff22;font-size:10.5px;color:#cfd8cf;vertical-align:1px}
+.seat .ch{font-size:12.5px;color:#f1d27a;font-variant-numeric:tabular-nums}
+.seat .card{margin:4px auto 0}
+.seat .net{font-size:13px;font-weight:700;min-height:17px}
+.net.up{color:#7fe0a8}.net.down{color:#ff9d8f}
+.card{width:44px;height:62px;border-radius:7px;background:#fff;color:#111;border:2px solid #c9a54a;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Georgia,serif;font-weight:700;line-height:1;animation:flip .45s ease both}
+.card .r{font-size:19px}.card .s{font-size:21px;margin-top:2px}
+.card.red{color:#c0262d}
+.card.back{background:repeating-linear-gradient(45deg,#7a1820 0 6px,#9b2430 6px 12px);animation:none}
+.card.win{box-shadow:0 0 0 3px #f1d27a,0 0 18px #f1d27aaa}
+@keyframes flip{from{transform:rotateY(90deg)}to{transform:none}}
+.bubble{position:absolute;left:50%;top:-24px;transform:translateX(-50%);font-size:26px;animation:pop 1.6s ease forwards;pointer-events:none}
+@keyframes pop{0%{opacity:0;transform:translate(-50%,8px) scale(.6)}15%{opacity:1;transform:translate(-50%,0) scale(1.1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-14px)}}
+.emos{display:flex;justify-content:center;gap:10px;padding:10px 10px calc(12px + env(safe-area-inset-bottom))}
+.emos button{width:46px;height:42px;border-radius:12px;border:1px solid #ffffff2a;background:#ffffff10;font-size:22px;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:#000c;border:1px solid #c9a54a77;padding:10px 16px;border-radius:12px;font-size:14px;max-width:88%;text-align:center;z-index:5}
