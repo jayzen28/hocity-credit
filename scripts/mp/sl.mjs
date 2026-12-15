@@ -77,6 +77,11 @@ const q = (sql) => JSON.parse(execSync(`npx wrangler d1 execute hocity-credit --
 const rounds = q("SELECT substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1) r, SUM(b.stake-b.payout) loss, SUM(b.house) house, (SELECT net FROM mp_ai_log l WHERE l.round_id = substr(b.round_id,1,length(b.round_id)-length(b.account_id)-1)) ai FROM bets b WHERE b.game_id='mp-shelongmen' GROUP BY r");
 const bad = rounds.filter((x) => Math.abs(x.loss - x.house) > 0.05);
 ok(rounds.length >= 2 && !bad.length, `每局真人輸的＝抽水＋AI 輸贏（${rounds.length} 局）`, bad.slice(0, 3));
+const dr = rep.days.find((x) => x.game_id === 'mp-shelongmen' && x.day === today);
+const sums = q("SELECT SUM(stake) st, SUM(payout) po, SUM(json_extract(detail,'$.rake')) rk FROM bets WHERE game_id='mp-shelongmen'")[0];
+const aiSum = q("SELECT SUM(net) n FROM mp_ai_log WHERE game_id='mp-shelongmen'")[0].n || 0;
+ok(dr && Math.abs(dr.stake - sums.st) < 0.01 && Math.abs(dr.payout - sums.po) < 0.01 && Math.abs(dr.rake - sums.rk) < 0.01 && Math.abs(dr.rtp - Math.round(sums.po / sums.st * 10000) / 100) < 0.01, '每日 RTP 報表的押注、派彩、抽水、RTP 對得上注單', { dr, sums });
+ok(dr && Math.abs(dr.ai_net - aiSum) < 0.01 && Math.abs(dr.house - (dr.rake + dr.ai_net)) < 0.01 && dr.rounds === rounds.length, '每日報表：系統玩家輸贏、平台收入、局數正確', { dr, aiSum, n: rounds.length });
 const det = JSON.parse((q("SELECT detail FROM bets WHERE game_id='mp-shelongmen' ORDER BY id DESC LIMIT 1")[0] || {}).detail || '{}');
 ok(Array.isArray(det.shots) && det.ante > 0, '注單明細有每一手射門', det);
 console.log('page errors', errs);
