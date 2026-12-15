@@ -113,11 +113,14 @@ async function ratesOf(db, id) {
   return out;
 }
 
-// 自己能給下線的上限：大股東不受限（100），其他人是自己的值
+// 退水上限：Jay 12/15 定股東（以下各層）退水每個分類最多 1%，寫死
+const REBATE_MAX = 1;
+
+// 自己能給下線的上限：大股東占成不受限（100），退水最多 REBATE_MAX；其他人是自己的值
 async function capsOf(db, me) {
   if (me.level === LV.BOSS) {
     const rates = {};
-    for (const c of GAME_CATS) rates[c.id] = 100;
+    for (const c of GAME_CATS) rates[c.id] = REBATE_MAX;
     return { share: 100, rates };
   }
   return { share: me.share_pct, rates: await ratesOf(db, me.id) };
@@ -379,6 +382,7 @@ route('POST', '/account', async (ctx) => {
   const rates = {};
   for (const c of GAME_CATS) {
     const v = toPct((b.rates || {})[c.id] ?? 0, c.name + '退水');
+    if (v > REBATE_MAX) throw new HttpError(`${c.name}退水最多 ${REBATE_MAX}%`);
     if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過上線 ${parent.username} 的 ${caps.rates[c.id]}%`);
     rates[c.id] = v;
   }
@@ -474,6 +478,7 @@ route('POST', '/account/(\\d+)/settings', async (ctx) => {
     for (const c of GAME_CATS) {
       if (b.rates[c.id] === undefined) continue;
       const v = toPct(b.rates[c.id], c.name + '退水');
+      if (v > REBATE_MAX) throw new HttpError(`${c.name}退水最多 ${REBATE_MAX}%`);
       if (v > caps.rates[c.id]) throw new HttpError(`${c.name}退水不能超過上線 ${parent.username} 的 ${caps.rates[c.id]}%`);
       const mc = await ctx.db.prepare(`SELECT MAX(r.pct) AS m FROM rebate_rates r JOIN accounts a ON a.id = r.account_id WHERE a.parent_id = ? AND r.cat = ?`).bind(t.id, c.id).first();
       if (mc.m !== null && v < mc.m) throw new HttpError(`這個帳號的下線${c.name}退水最高是 ${mc.m}%，不能調到比它低`);

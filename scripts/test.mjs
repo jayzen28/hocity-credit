@@ -33,28 +33,30 @@ ok(me0.account.level === 0, '大股東登入', me0);
 const startBal = me0.account.balance;
 
 // 股東
-let r = await bossOk('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 5000000, code, currency: 'TWD' });
+let r = await bossOk('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(1), credit: 5000000, code, currency: 'TWD' });
 ok(!r.ok && /幣值/.test(r.message), '沒設幣值擋下', r);
-r = await bossOk('/account', { username: 'zz' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(2), unit_value: 1, code, currency: 'TWD' });
+r = await bossOk('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(1.5), credit: 5000000, unit_value: 1, code, currency: 'TWD', ip_lock: false });
+ok(!r.ok && /最多 1%/.test(r.message), '股東退水最多 1%（大股東也不能給更多）', r);
+r = await bossOk('/account', { username: 'zz' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(1), unit_value: 1, code, currency: 'TWD' });
 ok(!r.ok && /開頭/.test(r.message), '股東帳號要代號開頭', r);
-r = await bossOk('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 5000000, unit_value: 1, code, currency: 'TWD', ip_lock: false });
+r = await bossOk('/account', { username: code + 'sh' + sfx, password: 'Pass1234', share_pct: 80, rates: rates(1), credit: 5000000, unit_value: 1, code, currency: 'TWD', ip_lock: false });
 ok(r.ok, '開股東', r);
 const shId = r.id;
 ok((await bossOk('/me')).account.balance === startBal - 5000000, '大股東額度扣 500 萬');
 
 const sh = await loginAs(code + 'sh' + sfx, 'Pass1234', 'Pass12345');
-r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 90, rates: rates(1.8) });
+r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 90, rates: rates(0.9) });
 ok(!r.ok && /占成/.test(r.message), '總代占成不能超過股東', r);
-r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(2.5) });
+r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(1.25) });
 ok(!r.ok && /退水/.test(r.message), '退水不能超過股東', r);
-r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(1.8), credit: 6000000 });
+r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(0.9), credit: 6000000 });
 ok(!r.ok && /額度/.test(r.message), '額度不能超過自己', r);
-r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(1.8), credit: 2000000 });
+r = await sh('/account', { username: code + 'ge' + sfx, password: 'Pass1234', share_pct: 60, rates: rates(0.9), credit: 2000000 });
 ok(r.ok, '開總代', r);
 const geId = r.id;
 
 const ge = await loginAs(code + 'ge' + sfx, 'Pass1234', 'Pass12345');
-r = await ge('/account', { username: code + 'ag' + sfx, password: 'Pass1234', share_pct: 30, rates: rates(1.5), credit: 500000 });
+r = await ge('/account', { username: code + 'ag' + sfx, password: 'Pass1234', share_pct: 30, rates: rates(0.75), credit: 500000 });
 ok(r.ok, '開代理', r);
 const agId = r.id;
 const ag = await loginAs(code + 'ag' + sfx, 'Pass1234', 'Pass12345');
@@ -63,15 +65,15 @@ ok(agMe.account.can_bet && agMe.account.can_have_children, '代理能下注也�
 const agByGe = (await ge('/account/' + agId)).line;
 ok(agMe.line.code === code && agByGe.unit_value === 1 && agByGe.currency === 'TWD', '代號、幣別、幣值沿用股東（總代看代理）', agByGe);
 ok(agMe.line.currency === undefined && agMe.line.currency_name === undefined && agMe.line.unit_value === undefined, '代理（能下注）看不到自己的幣別、幣值', agMe.line);
-r = await ag('/account', { username: 'nocode' + sfx, password: 'Pass1234', rates: rates(1) });
+r = await ag('/account', { username: 'nocode' + sfx, password: 'Pass1234', rates: rates(0.5) });
 ok(!r.ok && /開頭/.test(r.message), '線下帳號沒用代號開頭擋下', r);
-r = await ag('/account', { username: code + 'mb' + sfx, password: 'Pass1234', share_pct: 10, rates: rates(1), credit: 100000 });
+r = await ag('/account', { username: code + 'mb' + sfx, password: 'Pass1234', share_pct: 10, rates: rates(0.5), credit: 100000 });
 ok(r.ok, '開會員', r);
 const mbId = r.id;
 const mbAcc = await ag('/account/' + mbId);
 ok(mbAcc.account.share_pct === 0, '會員不占成', mbAcc.account);
 const mb = await loginAs(code + 'mb' + sfx, 'Pass1234', 'Pass12345');
-r = await mb('/account', { username: code + 'fr' + sfx, password: 'Pass1234', rates: rates(0.5), credit: 20000 });
+r = await mb('/account', { username: code + 'fr' + sfx, password: 'Pass1234', rates: rates(0.25), credit: 20000 });
 ok(r.ok, '會員開好友', r);
 const fr = await loginAs(code + 'fr' + sfx, 'Pass1234', 'Pass12345');
 r = await fr('/account', { username: code + 'xx' + sfx, password: 'Pass1234' });
@@ -88,9 +90,9 @@ ok(r.ok && r.balance === 500000, '補額度給代理（50 萬分 10 萬給會員
 // 權限
 r = await ge('/account/' + mbId + '/credit', { amount: 1000 });
 ok(r.ok && r.parent_balance === 499000, '總代替線下會員補額度（從代理手上撥）', r);
-r = await bossOk('/account', { parent_id: mbId, username: code + 'f2' + sfx, password: 'Pass1234', rates: rates(0.5), credit: 500 });
+r = await bossOk('/account', { parent_id: mbId, username: code + 'f2' + sfx, password: 'Pass1234', rates: rates(0.25), credit: 500 });
 ok(r.ok, '大股東替會員代開好友', r);
-r = await bossOk('/account', { parent_id: mbId, username: code + 'f3' + sfx, password: 'Pass1234', rates: rates(5) });
+r = await bossOk('/account', { parent_id: mbId, username: code + 'f3' + sfx, password: 'Pass1234', rates: rates(2.5) });
 ok(!r.ok && /退水/.test(r.message), '代開也受上線退水上限限制', r);
 r = await bossOk('/account/' + mbId + '/preview');
 ok(r.ok && r.preview && r.games.length > 10, '大股東預覽會員前台', r.message);
@@ -110,7 +112,7 @@ r = await ge('/account/' + mbId + '/status', { status: 'nobet' });
 ok(r.ok, '上線可停押線下會員', r);
 r = await sh('/account/' + geId + '/settings', { share_pct: 20 });
 ok(!r.ok && /下線占成/.test(r.message), '不能把總代占成調低到比代理低', r);
-r = await sh('/account/' + geId + '/settings', { share_pct: 70, rates: { slot: 1.9 } });
+r = await sh('/account/' + geId + '/settings', { share_pct: 70, rates: { slot: 0.95 } });
 ok(r.ok, '調總代占成/退水', r);
 
 // 下注（測試老虎機）、注單、報表
@@ -130,7 +132,7 @@ ok(bl.ok && bl.summary.n === 20 && bl.summary.stake === 2000 && bl.summary.payou
 const house = 2000 - paid;
 const rb = await bossOk('/report');
 const rbRow = rb.items.find((x) => x.id === shId);
-ok(rbRow && rbRow.stake === 2000 && Math.abs(rbRow.my_share - house * 0.2) < 0.01 && Math.abs(rbRow.rebate - 40) < 0.01, '大股東報表：占成 20%、退水 2%', rbRow);
+ok(rbRow && rbRow.stake === 2000 && Math.abs(rbRow.my_share - house * 0.2) < 0.01 && Math.abs(rbRow.rebate - 20) < 0.01, '大股東報表：占成 20%、退水 1%', rbRow);
 const rg = await ge('/report');
 const rgRow = rg.items.find((x) => x.id === agId);
 ok(rgRow && Math.abs(rgRow.my_share - house * 0.7) < 0.01, '總代報表：代理自己下注，代理那份給總代（70%）', rgRow);
@@ -277,11 +279,11 @@ ok(bdt.ok && Array.isArray(bdt.bet.result.round.steps) && bdt.bet.replay === nul
   ok(fx.ok && twd.max_bet === 1000 && twd.max_buy === 10000 && twd.bets.length === 17 && usd0.twd === 33 && usd0.max_bet === 30 && usd0.max_buy === 300 && usd0.min_bet === 0.1, '匯率表：台幣照原本，美元一注 0.1～30、購買最高 300', usd0);
   ok((await ge('/fx')).code === 'forbidden', '只有大股東能看匯率表');
   // 股東代號 2 碼不能重複：本機測試庫越跑越多，撞到就換一個
-  for (let i = 0; i < 60; i++) { c2 = Math.random().toString(36).slice(2, 4).replace(/[^a-z0-9]/g, 'x').padEnd(2, 'y'); const cr2 = await bossOk('/account', { username: c2 + 'sh' + sf, password: 'Pass1234', share_pct: 80, rates: rates(2), credit: 100000, unit_value: 1, code: c2, currency: 'USD', ip_lock: false }); if (cr2.ok) break; }
+  for (let i = 0; i < 60; i++) { c2 = Math.random().toString(36).slice(2, 4).replace(/[^a-z0-9]/g, 'x').padEnd(2, 'y'); const cr2 = await bossOk('/account', { username: c2 + 'sh' + sf, password: 'Pass1234', share_pct: 80, rates: rates(1), credit: 100000, unit_value: 1, code: c2, currency: 'USD', ip_lock: false }); if (cr2.ok) break; }
   const s2 = await loginAs(c2 + 'sh' + sf, 'Pass1234', 'Pass12345');
-  await s2('/account', { username: c2 + 'ge' + sf, password: 'Pass1234', share_pct: 60, rates: rates(1.8), credit: 50000 });
+  await s2('/account', { username: c2 + 'ge' + sf, password: 'Pass1234', share_pct: 60, rates: rates(0.9), credit: 50000 });
   const g2c = await loginAs(c2 + 'ge' + sf, 'Pass1234', 'Pass12345');
-  await g2c('/account', { username: c2 + 'ag' + sf, password: 'Pass1234', share_pct: 30, rates: rates(1.5), credit: 20000 });
+  await g2c('/account', { username: c2 + 'ag' + sf, password: 'Pass1234', share_pct: 30, rates: rates(0.75), credit: 20000 });
   const a2 = await loginAs(c2 + 'ag' + sf, 'Pass1234', 'Pass12345');
   { const lb = await a2('/lobby'), ls = await a2('/game/launch', { game_id: 'lucky-cat' });
     ok(lb.games.find((x) => x.id === 'lucky-cat').live === false && lb.games.find((x) => x.id === 'neon-city').live === true && !ls.ok && ls.code === 'not_live', '美元線：彩票（票價照台幣訂）先不開，大廳顯示還沒開', ls); }
@@ -770,7 +772,7 @@ const agL = await loginAs(code + 'ag' + sfx, 'Pass12345'); // 前面的代理連
 const agCl = await agL('/credit-log'), agIn = await agL('/credit-log?dir=in'), agOut = await agL('/credit-log?dir=out');
 ok(agCl.ok && agCl.items.length > 0 && agCl.items.every((x) => !['bet', 'win', 'refund'].includes(x.type)), '代理下過注，額度紀錄裡沒有下注／派彩', agCl.items && agCl.items.map((x) => x.type));
 ok(agIn.ok && agIn.items.length > 0 && agIn.items.every((x) => x.amount > 0) && agOut.ok && agOut.items.every((x) => x.amount < 0) && agIn.items.length + agOut.items.length === agCl.items.length, '轉入只有正的、轉出只有負的，加起來等於全部', [agIn.items.length, agOut.items.length, agCl.items.length]);
-const mm = await agL('/account', { username: code + 'lg' + sfx, password: 'Pass1234', rates: rates(0.5), credit: 100 });
+const mm = await agL('/account', { username: code + 'lg' + sfx, password: 'Pass1234', rates: rates(0.25), credit: 100 });
 const mmc = await loginAs(code + 'lg' + sfx, 'Pass1234', 'Pass12345');
 const mmOl = await mmc('/op-log'), mmCl = await mmc('/credit-log?dir=in');
 ok(mm.ok && !mmOl.ok && mmOl.code === 'forbidden' && mmCl.ok && mmCl.items.length === 1 && mmCl.items[0].amount === 100, '會員：看不到操作日誌，額度紀錄有上線給的 100', [mm, mmOl, mmCl.items]);
