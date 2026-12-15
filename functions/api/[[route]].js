@@ -70,6 +70,7 @@ async function effectiveStatus(db, acc) {
   const set = new Set(rows.map((r) => r.status));
   if (set.has('disabled')) return 'disabled';
   if (set.has('frozen')) return 'frozen';
+  if (set.has('pending')) return 'pending'; // 推薦註冊、還沒審核
   if (set.has('nobet')) return 'nobet';
   return 'active';
 }
@@ -138,6 +139,7 @@ async function requireLogin(ctx) {
   if (!me) throw new HttpError('請先登入', 401, 'unauthorized');
   const eff = await effectiveStatus(ctx.db, me);
   if (eff === 'frozen' || eff === 'disabled') throw new HttpError('帳號已' + STATUS[eff] + '，請聯絡上線', 403, 'locked');
+  if (eff === 'pending') throw new HttpError(PENDING_MSG, 403, 'pending');
   await checkCountry(ctx.db, me, ctx.request);
   me.eff_status = eff;
   me.token = token;
@@ -197,6 +199,7 @@ function publicAccount(a) {
 }
 
 // ============ 登入 ============
+const PENDING_MSG = '帳號審核中，推薦人或上線按通過後就能登入';
 async function loginGuard(db, key) {
   const row = await db.prepare('SELECT count, until FROM login_fail WHERE key = ?').bind(key).first();
   if (row && row.count >= 5 && row.until > now()) throw new HttpError('密碼錯誤次數過多，請 15 分鐘後再試', 429, 'locked');
@@ -217,6 +220,7 @@ route('POST', '/login', async (ctx) => {
   if (!ok) { await loginFailed(ctx.db, key); throw new HttpError('帳號或密碼錯誤', 401, 'bad_login'); }
   const eff = await effectiveStatus(ctx.db, acc);
   if (eff === 'frozen' || eff === 'disabled') throw new HttpError('帳號已' + STATUS[eff] + '，請聯絡上線', 403, 'locked');
+  if (eff === 'pending') throw new HttpError(PENDING_MSG, 403, 'pending');
   await checkCountry(ctx.db, acc, ctx.request);
   const token = randomHex(32);
   const ip = clientIp(ctx.request);
@@ -260,6 +264,8 @@ route('GET', '/me', async (ctx) => {
     child_level_name: canHaveChildren(me.level) ? LEVELS[me.level + 1] : null,
     game_cats: GAME_CATS,
     view_days: viewDays(me), // 注單與報表可以查最近幾天
+    can_refer: canRefer(me.level),
+    pending: canHaveChildren(me.level) ? (await ctx.db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE path LIKE ? AND id <> ? AND status = 'pending'").bind(me.path + '%', me.id).first()).n : 0,
   });
 });
 
@@ -284,6 +290,106 @@ function checkPassword(p) {
   p = String(p || '');
   if (p.length < 8 || !/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) throw new HttpError('密碼至少 8 碼，要有英文和數字');
 }
+
+// ============ 推薦註冊（Jay 2026-12-15）============
+// 首頁可以用推薦帳號自己註冊：代理推薦的變會員、會員推薦的變好友（好友不能推薦）。
+// 新帳號狀態是「待審核」，推薦人或任何上線按通過才能登入；額度一律 0，上線撥了才能玩。帳號自動加上這條線的代號開頭。
+const canRefer = (level) => level === LV.AGENT || level === LV.MEMBER;
+const REG_MAX_PER_IP = 3;      // 同一個 IP 一小時內最多註冊幾個
+const REG_MAX_PENDING = 20;    // 一個推薦人底下最多幾個待審核
+async function guardHit(db, key, max, msg) {
+  const row = await db.prepare('SELECT count, until FROM login_fail WHERE key = ?').bind(key).first();
+  if (row && row.count >= max && row.until > now()) throw new HttpError(msg, 429, 'too_many');
+}
+async function guardAdd(db, key, sec) {
+  await db.prepare(`INSERT INTO login_fail (key, count, until) VALUES (?, 1, ?)
+    ON CONFLICT(key) DO UPDATE SET count = CASE WHEN until < ? THEN 1 ELSE count + 1 END, until = CASE WHEN until < ? THEN ? ELSE until END`)
+    .bind(key, now() + sec, now(), now(), now() + sec).run();
+}
+// 查推薦帳號：查錯太多次（猜帳號）就暫停 15 分鐘
+async function findReferrer(ctx, ref) {
+  const ip = clientIp(ctx.request) || '-';
+  await guardHit(ctx.db, 'ref:' + ip, 10, '推薦帳號查詢錯太多次，請 15 分鐘後再試');
+  const name = String(ref || '').trim();
+  const r = name && USERNAME_RE.test(name) ? await ctx.db.prepare(`SELECT ${ACC_COLS} FROM accounts WHERE username = ? COLLATE NOCASE`).bind(name).first() : null;
+  const eff = r && canRefer(r.level) ? await effectiveStatus(ctx.db, r) : null;
+  if (eff !== 'active' && eff !== 'nobet') {
+    await guardAdd(ctx.db, 'ref:' + ip, 900);
+    throw new HttpError('找不到這個推薦帳號，或這個帳號不能推薦', 404, 'bad_ref');
+  }
+  const info = await lineInfo(ctx.db, r);
+  return { r, code: (info && info.code) || '' };
+}
+const withCode = (code, u) => (!code || u.toLowerCase().startsWith(code.toLowerCase()) ? u : code + u);
+
+route('GET', '/register/ref', async (ctx) => {
+  const { r, code } = await findReferrer(ctx, ctx.url.searchParams.get('u'));
+  return json({ ok: true, ref: r.username, ref_level: LEVELS[r.level], level_name: LEVELS[r.level + 1], code });
+});
+
+route('POST', '/register', async (ctx) => {
+  const b = await readJson(ctx.request);
+  const ip = clientIp(ctx.request) || '-';
+  await guardHit(ctx.db, 'reg:' + ip, REG_MAX_PER_IP, '這個網路註冊太多次了，請一小時後再試');
+  const { r, code } = await findReferrer(ctx, b.ref);
+  await checkCountry(ctx.db, r, ctx.request);
+  const raw = String(b.username || '').trim();
+  if (!/^[A-Za-z0-9_]{1,20}$/.test(raw)) throw new HttpError('帳號只能用英文、數字或底線');
+  const username = withCode(code, raw);
+  if (!USERNAME_RE.test(username)) throw new HttpError(`帳號（含開頭代號 ${code}）要 4～20 碼`);
+  checkPassword(b.password);
+  if (await ctx.db.prepare('SELECT id FROM accounts WHERE username = ? COLLATE NOCASE').bind(username).first()) throw new HttpError(`帳號 ${username} 已經有人用了，請換一個`);
+  const np = await ctx.db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE parent_id = ? AND status = 'pending'").bind(r.id).first();
+  if (np.n >= REG_MAX_PENDING) throw new HttpError('這個推薦帳號待審核的人太多了，請先聯絡推薦人');
+  const level = r.level + 1;
+  const salt = randomHex(16);
+  const ins = await ctx.db.prepare(`INSERT INTO accounts (parent_id, level, path, username, nickname, pass_hash, pass_salt, share_pct, status, must_change_pw, note, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,0,'pending',0,?,?,?)`)
+    .bind(r.id, level, '', username, String(b.nickname || '').trim().slice(0, 30), await hashPassword(String(b.password), salt), salt, '推薦註冊', r.id, now()).run();
+  const id = ins.meta.last_row_id;
+  const stmts = [ctx.db.prepare('UPDATE accounts SET path = ? WHERE id = ?').bind(r.path + id + '/', id)];
+  for (const c of GAME_CATS) stmts.push(ctx.db.prepare('INSERT INTO rebate_rates (account_id, cat, pct) VALUES (?,?,0)').bind(id, c.id));
+  await ctx.db.batch(stmts);
+  await guardAdd(ctx.db, 'reg:' + ip, 3600);
+  await opLog(ctx, { id }, id, 'register', { username, level: LEVELS[level], parent: r.username });
+  return json({ ok: true, username, level_name: LEVELS[level], ref: r.username });
+});
+
+// 我線下所有待審核的帳號
+route('GET', '/pending', async (ctx) => {
+  const me = await requireLogin(ctx);
+  const rows = (await ctx.db.prepare(`SELECT a.id, a.username, a.nickname, a.level, a.created_at, p.username AS ref
+    FROM accounts a JOIN accounts p ON p.id = a.parent_id WHERE a.path LIKE ? AND a.id <> ? AND a.status = 'pending' ORDER BY a.id LIMIT 200`).bind(me.path + '%', me.id).all()).results;
+  return json({ ok: true, items: rows.map((x) => ({ ...x, level_name: LEVELS[x.level] })) });
+});
+
+route('POST', '/account/(\\d+)/approve', async (ctx) => {
+  const me = await requireLogin(ctx);
+  requireActive(me);
+  const t = await requireInMyLine(ctx.db, me, ctx.params[0]);
+  if (t.status !== 'pending') throw new HttpError('這個帳號不是待審核');
+  await ctx.db.prepare("UPDATE accounts SET status = 'active' WHERE id = ? AND status = 'pending'").bind(t.id).run();
+  await opLog(ctx, me, t.id, 'approve_account', { username: t.username });
+  return json({ ok: true });
+});
+
+// 拒絕：沒有任何額度紀錄就整個刪掉（帳號名稱可以再用）；有的話改成停用
+route('POST', '/account/(\\d+)/reject', async (ctx) => {
+  const me = await requireLogin(ctx);
+  requireActive(me);
+  const t = await requireInMyLine(ctx.db, me, ctx.params[0]);
+  if (t.status !== 'pending') throw new HttpError('這個帳號不是待審核');
+  if (t.balance > 0) throw new HttpError('他手上有額度，要先收回才能拒絕');
+  const used = await ctx.db.prepare('SELECT 1 FROM credit_log WHERE account_id = ? LIMIT 1').bind(t.id).first();
+  if (used) await ctx.db.prepare("UPDATE accounts SET status = 'disabled' WHERE id = ?").bind(t.id).run();
+  else await ctx.db.batch([
+    ctx.db.prepare('DELETE FROM rebate_rates WHERE account_id = ?').bind(t.id),
+    ctx.db.prepare('DELETE FROM op_log WHERE operator_id = ? AND action = ?').bind(t.id, 'register'),
+    ctx.db.prepare("DELETE FROM accounts WHERE id = ? AND status = 'pending'").bind(t.id),
+  ]);
+  await opLog(ctx, me, used ? t.id : null, 'reject_account', { username: t.username, deleted: !used });
+  return json({ ok: true });
+});
 
 // ============ 下線 ============
 // 列出某個帳號的直屬下線（預設自己）；可以一路往下點
@@ -502,7 +608,8 @@ route('POST', '/account/(\\d+)/status', async (ctx) => {
   requireActive(me);
   const t = await requireInMyLine(ctx.db, me, ctx.params[0]);
   const { status } = await readJson(ctx.request);
-  if (!STATUS[status]) throw new HttpError('狀態不正確');
+  if (!STATUS[status] || status === 'pending') throw new HttpError('狀態不正確');
+  if (t.status === 'pending') throw new HttpError('這個帳號還在審核中，請按「通過」或「拒絕」');
   if (status === 'disabled' && t.balance > 0) throw new HttpError('停用前要先把額度收回');
   await ctx.db.batch([
     ctx.db.prepare('UPDATE accounts SET status = ? WHERE id = ?').bind(status, t.id),
@@ -852,8 +959,9 @@ async function purgeBatch(env) {
   return { purged, logs, files, more };
 }
 // ---- 退水自動發放（Jay 2026-12-15：每天中午 12 點發放前一天的退水，之前的先補發）----
-// 發給下注的人：那一天每一注的下注額 × 下注當時自己的退水 %（注單上的 r 快照），加進手上額度，額度紀錄記一筆「退水」。
-// 上線的退水差照舊記在報表、線下結。rebate_pay 每個帳號每天一筆（主鍵擋重發）；kv rebate_upto＝哪一天以前都發完了。
+// 下注的人：那一天每一注的下注額 × 下注當時自己的退水 %（注單上的 r 快照）。
+// 各層上線（Jay 12/15 定）：自己的退水 % − 直屬下線（往下注的人那條線）的退水 %，一樣照注單快照。整條線加起來＝股東的退水 %。
+// 加進手上額度，額度紀錄記一筆「退水」。rebate_pay 每個帳號每天一筆（主鍵擋重發）；kv rebate_upto＝哪一天以前都發完了。
 // Pages 沒有排程：中午 12 點後第一個進來的請求觸發（每台機器一分鐘最多問一次）。
 const tpeDay = (sec) => new Date((sec + TZ) * 1000).toISOString().slice(0, 10);
 const dayStart = (d) => Date.parse(d + 'T00:00:00Z') / 1000 - TZ;
@@ -862,14 +970,18 @@ const nextDay = (d) => tpeDay(dayStart(d) + 86400 + 3600);
 const rebateDue = (t) => tpeDay(t - 86400 - 12 * 3600);
 async function rebateDay(env, day, t) {
   const db = env.DB, s0 = dayStart(day), s1 = s0 + 86400;
-  const rows = (await db.prepare(`SELECT account_id, SUM(stake) stake,
-      ROUND(SUM(stake * (CASE level WHEN 3 THEN r3 WHEN 4 THEN r4 WHEN 5 THEN r5 ELSE 0 END)) / 100.0, 2) amt
-    FROM bets WHERE created_at >= ? AND created_at < ? GROUP BY account_id`).bind(s0, s1).all()).results || [];
+  // 每一注拆成：下注的人自己那份＋往上每一層的退水差（只有比下注的人高的層才有）
+  const parts = ["SELECT account_id rid, stake own, 0 line, stake * (CASE level WHEN 3 THEN r3 WHEN 4 THEN r4 WHEN 5 THEN r5 ELSE 0 END) x FROM bets WHERE created_at >= ?1 AND created_at < ?2"];
+  for (let k = 1; k <= 4; k++) parts.push(`SELECT a${k}, 0, stake, stake * MAX(r${k} - r${k + 1}, 0) FROM bets WHERE created_at >= ?1 AND created_at < ?2 AND level > ${k} AND a${k} IS NOT NULL`);
+  const rows = (await db.prepare(`SELECT rid AS account_id, SUM(own) own, SUM(line) line, ROUND(SUM(x) / 100.0, 2) amt
+    FROM (${parts.join(' UNION ALL ')}) GROUP BY rid`).bind(s0, s1).all()).results || [];
   const done = new Set(((await db.prepare('SELECT account_id FROM rebate_pay WHERE day = ?').bind(day).all()).results || []).map((r) => r.account_id));
   let n = 0, total = 0;
   for (const r of rows) {
     if (!(r.amt > 0) || done.has(r.account_id)) continue;
-    const memo = `${day} 退水（下注 ${Math.round(r.stake * 100) / 100}）`;
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const memo = `${day} 退水（${[r.own > 0 ? `自己下注 ${r2(r.own)}` : '', r.line > 0 ? `下線下注 ${r2(r.line)}` : ''].filter(Boolean).join('、')}）`;
+    r.stake = r2(r.own + r.line);
     try {
       // 同一筆交易：先記 rebate_pay（同一天同一人第二次會撞主鍵，整筆不成立），再加額度、寫額度紀錄
       await db.batch([

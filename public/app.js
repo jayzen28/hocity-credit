@@ -78,9 +78,62 @@ function renderLogin(msg) {
       <label>帳號</label><input name="username" autocomplete="username" required>
       <label>密碼</label><input name="password" type="password" autocomplete="current-password" required>
       <button class="btn block">登入</button>
-    </form></div>`;
+    </form>
+    <div class="center" style="padding:6px 0 0"><a class="link" id="toReg">沒有帳號？用推薦帳號註冊</a></div></div>`;
   const f = document.getElementById('f');
   f.onsubmit = (e) => { e.preventDefault(); submitting(f.querySelector('button'), async () => { await api('/login', formData(f)); await boot(); }); };
+  document.getElementById('toReg').onclick = () => renderRegister('');
+}
+
+// ---------- 推薦註冊 ----------
+// 網址帶 ?ref=推薦帳號 會直接打開註冊並帶入
+const REF_IN_URL = new URLSearchParams(location.search).get('ref') || '';
+function renderRegister(ref) {
+  $app.innerHTML = `<div class="login">${themeBtn()}
+    <div class="logo">豪彩城</div><div class="center muted" style="padding:0 0 18px">註冊新帳號</div>
+    <form id="rf" class="card" autocomplete="off">
+      <label>推薦帳號</label><input name="ref" value="${esc(ref)}" required autocapitalize="none" placeholder="向推薦你的人要">
+      <div class="hint" id="refInfo">沒有推薦帳號不能註冊</div>
+      <label>帳號</label><div class="pfx"><span id="pfx"></span><input name="username" required autocapitalize="none" autocomplete="username" placeholder="英文、數字或底線"></div>
+      <label>暱稱（選填）</label><input name="nickname" maxlength="30">
+      <label>密碼</label><input name="password" type="password" autocomplete="new-password" required>
+      <label>再輸入一次密碼</label><input name="password2" type="password" autocomplete="new-password" required>
+      <div class="hint">至少 8 碼，要有英文和數字</div>
+      <button class="btn block">註冊</button>
+    </form>
+    <div class="center" style="padding:6px 0 0"><a class="link" id="toLogin">已經有帳號？回登入</a></div></div>`;
+  const f = document.getElementById('rf'), info = document.getElementById('refInfo'), pfx = document.getElementById('pfx');
+  let code = '', checked = '';
+  const check = async () => {
+    const u = f.ref.value.trim();
+    if (!u || u === checked) return;
+    checked = u; code = ''; pfx.textContent = '';
+    try {
+      const d = await api('/register/ref?u=' + encodeURIComponent(u));
+      code = d.code || ''; pfx.textContent = code;
+      info.textContent = `會掛在 ${d.ref}（${d.ref_level}）底下，成為${d.level_name}。${code ? `帳號開頭會自動加上 ${code}。` : ''}`;
+      info.className = 'hint ok';
+    } catch (e) { info.textContent = e.message; info.className = 'hint err'; }
+  };
+  f.ref.addEventListener('change', check);
+  f.ref.addEventListener('blur', check);
+  if (ref) check();
+  document.getElementById('toLogin').onclick = () => { history.replaceState(null, '', location.pathname); renderLogin(); };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const o = formData(f);
+    if (o.password !== o.password2) return toast('兩次輸入的密碼不一樣', true);
+    submitting(f.querySelector('button'), async () => {
+      const d = await api('/register', { ref: o.ref.trim(), username: o.username.trim(), nickname: o.nickname, password: o.password });
+      history.replaceState(null, '', location.pathname);
+      $app.innerHTML = `<div class="login">${themeBtn()}<div class="logo">豪彩城</div>
+        <div class="card"><h2 style="margin-top:0">註冊成功</h2>
+        <p>你的帳號是 <b>${esc(d.username)}</b>（${esc(d.level_name)}）。</p>
+        <p class="muted">要等推薦人 ${esc(d.ref)} 或他的上線按「通過」後才能登入，額度也由他們撥給你。</p>
+        <button class="btn block" id="back">回登入</button></div></div>`;
+      document.getElementById('back').onclick = () => renderLogin();
+    });
+  };
 }
 
 function renderChangePw(forced) {
@@ -128,7 +181,7 @@ function render() {
       <button class="btn ghost sm logout-btn" id="hdrOut">登出</button>
     </div></div>
     <div class="shell">
-      <nav class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav>
+      <nav class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${n}${k === 'down' && m.pending ? `<span class="tab-n">${m.pending}</span>` : ''}</button>`).join('')}</nav>
       <main class="wrap" id="view"></main>
     </div>`;
   document.getElementById('hdrOut').onclick = logout;
@@ -140,6 +193,26 @@ function render() {
   });
   ({ down: viewDown, new: viewNew, rep: viewRep, game: viewGame, log: viewLog, acc: viewAcc })[S.tab]();
 }
+// 待審核清單（推薦註冊）
+document.addEventListener('click', (e) => { if (e.target.closest('[data-pending]')) openPending(); });
+async function openPending() {
+  let d; try { d = await api('/pending'); } catch (e) { return toast(e.message, true); }
+  openModal(`<h2>推薦註冊待審核</h2>
+    <div class="hint" style="margin-bottom:8px">通過後才能登入，額度是 0，要再撥額度才能玩。拒絕會把帳號刪掉。</div>
+    ${d.items.length ? d.items.map((x) => `<div class="item"><div class="main">
+        <div class="name">${esc(x.username)}${x.nickname ? ` <span class="muted">(${esc(x.nickname)})</span>` : ''}<span class="badge">${esc(x.level_name)}</span></div>
+        <div class="sub">推薦人 ${esc(x.ref)} · ${dt(x.created_at)}</div></div>
+        <div class="acts"><button class="btn sm" data-approve="${x.id}">通過</button><button class="btn red sm" data-reject="${x.id}">拒絕</button></div></div>`).join('') : '<div class="center muted">目前沒有待審核的帳號</div>'}`);
+  bindReview($sheet, openPending, null);
+}
+function bindReview(root, reload, after) {
+  root.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => submitting(b, async () => {
+    await api(`/account/${b.dataset.approve}/approve`, {}); toast('已通過'); await refreshMe(); render(); reload();
+  }));
+  root.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => submitting(b, async () => {
+    await api(`/account/${b.dataset.reject}/reject`, {}); toast('已拒絕'); await refreshMe(); render(); if (after) after(); else reload();
+  }));
+}
 
 function summaryCard() {
   const m = S.me, a = m.account, line = m.line;
@@ -149,6 +222,7 @@ function summaryCard() {
     ${a.has_share ? `<div class="stat"><div class="k">占成</div><div class="v num">${a.share_pct}%</div></div>` : ''}
     ${line && line.currency ? `<div class="stat"><div class="k">幣別／幣值</div><div class="v num" style="font-size:16px">${esc(line.currency_name || '—')}</div><div class="hint">1 點 = ${line.unit_value ?? '—'} ${esc(line.currency_name || '')}</div></div>` : ''}
   </div>
+  ${m.pending ? `<div class="card pend-note"><span>有 <b>${m.pending}</b> 個推薦註冊等你審核</span><button class="btn sm" data-pending>去審核</button></div>` : ''}
   ${m.eff_status !== 'active' ? `<div class="card" style="border-color:var(--warn)">帳號目前「${m.eff_status === 'nobet' ? '停押' : esc(m.eff_status)}」，不能下注或開新帳號。</div>` : ''}`;
 }
 
@@ -227,7 +301,7 @@ async function openAccount(id) {
     <h2>${esc(a.username)} <span class="badge">${esc(a.level_name)}</span><span class="badge ${a.status}">${esc(a.status_name)}</span></h2>
     <div class="muted" style="font-size:13px">上線 ${esc(d.parent.username)}（${esc(d.parent.level_name)}）· 暱稱 ${esc(a.nickname) || '—'} · 開戶 ${dt(a.created_at)} · 最後登入 ${dt(a.last_login_at)}</div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap">
-      ${a.can_have_children ? `<button class="btn sm" id="mAdd">＋ 幫他開${esc(d.child_level_name)}</button>` : ''}
+      ${a.status === 'pending' ? `<button class="btn sm" data-approve="${a.id}">通過註冊</button><button class="btn red sm" data-reject="${a.id}">拒絕</button>` : a.can_have_children ? `<button class="btn sm" id="mAdd">＋ 幫他開${esc(d.child_level_name)}</button>` : ''}
       ${a.can_bet ? `<button class="btn ghost sm" id="mPv">預覽他的前台</button>` : ''}
       ${a.can_have_children ? `<button class="btn ghost sm" id="mRep">他的報表</button>` : ''}
       <button class="btn ghost sm" id="mBets">注單</button>
@@ -253,7 +327,7 @@ async function openAccount(id) {
     </form>
     <h3>重設密碼</h3>
     <form id="rp" class="row"><input name="password" type="text" placeholder="新密碼（對方登入後要再改）"><button class="btn ghost" style="flex:0 0 auto">重設</button></form>
-    <h3>狀態</h3><div>${statusBtns}</div>
+    <h3>狀態</h3><div>${a.status === 'pending' ? `<button class="btn sm" data-approve="${a.id}">通過</button> <button class="btn red sm" data-reject="${a.id}">拒絕</button><div class="hint">推薦註冊的帳號，通過後才能登入。拒絕會把這個帳號刪掉。</div>` : statusBtns}</div>
     <div class="hint">停押：能登入不能下注。凍結：不能登入。停用：關閉帳號（要先收回額度）。上線的狀態會套用到整條線。</div>
     <h3>額度紀錄</h3><div id="clog" class="muted">載入中…</div>`);
 
@@ -262,6 +336,7 @@ async function openAccount(id) {
   const mRep = document.getElementById('mRep'); if (mRep) mRep.onclick = () => goReport('report', { parent: id });
   const mBets = document.getElementById('mBets'); if (mBets) mBets.onclick = () => goReport('bets', { account: id, user: '' });
   bindShareholderFields($sheet);
+  bindReview($sheet, () => openAccount(id), closeModal);
   $sheet.querySelectorAll('[data-st]').forEach((b) => b.onclick = () => submitting(b, async () => {
     await api(`/account/${id}/status`, { status: b.dataset.st }); toast('狀態已更新'); await refreshMe(); openAccount(id);
   }));
@@ -608,9 +683,9 @@ async function openBet(id) {
 }
 
 // ---------- 紀錄 ----------
-const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', preview_lobby: '預覽前台' };
+const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', preview_lobby: '預覽前台', register: '推薦註冊', approve_account: '通過註冊', reject_account: '拒絕註冊' };
 // 操作日誌的內容翻成白話（原本存的是程式用的資料）
-const ST_NAME = { active: '正常', nobet: '停押', frozen: '凍結', disabled: '停用' };
+const ST_NAME = { active: '正常', nobet: '停押', frozen: '凍結', disabled: '停用', pending: '待審核' };
 const SET_NAME = { nickname: '暱稱', note: '備註', share_pct: '占成', rates: '退水', currency: '幣別', unit_value: '幣值', ip_lock: '綁定國家 IP', ip_countries: '可登入地區', code: '代號' };
 function ratesText(r) { if (!r || typeof r !== 'object') return ''; const cats = (S.me && S.me.game_cats) || []; return cats.filter((c) => r[c.id] != null).map((c) => `${c.name} ${r[c.id]}%`).join('、'); }
 function setVal(k, v) {
@@ -632,6 +707,9 @@ function opText(r) {
     case 'set_status': return `狀態從「${ST_NAME[d.from] || esc(d.from || '')}」改成「${ST_NAME[d.to] || esc(d.to || '')}」`;
     case 'set_game_switch': return `${esc(d.game || '')}${d.off ? ' 關閉維護' : ' 重新開放'}`;
     case 'set_game_rtp': return `${esc(d.game || '')} RTP ${d.target == null ? '恢復成遊戲原本的數字' : '設成 ' + d.target + '%'}`;
+    case 'register': return `用推薦帳號 ${esc(d.parent || '')} 註冊${esc(d.level || '')} ${esc(d.username || '')}，等審核`;
+    case 'approve_account': return `通過 ${esc(d.username || '')} 的註冊`;
+    case 'reject_account': return `拒絕 ${esc(d.username || '')} 的註冊${d.deleted ? '（帳號已刪除）' : '（帳號已停用）'}`;
     case 'set_fx': return Object.entries(d).map(([k, v]) => `${esc(setVal('currency', k))} 1 = 台幣 ${v}`).join('，');
     default: return '';
   }
@@ -657,7 +735,13 @@ function viewAcc() {
       <div>帳號 <b>${esc(a.username)}</b> · ${esc(a.level_name)}</div>
       ${m.rates ? `<div class="muted" style="margin-top:6px;font-size:13px">我的退水：${cats.map((c) => `${c.name} ${m.rates[c.id]}%`).join(' · ')}</div>` : ''}
       <div class="row" style="margin-top:14px"><button class="btn ghost" id="cp">修改密碼</button><button class="btn red" id="lo">登出</button></div>
-    </div>`;
+    </div>
+    ${m.can_refer ? `<div class="card"><h3 style="margin:0 0 6px">推薦朋友註冊</h3>
+      <div class="muted" style="font-size:13px">朋友用這個連結註冊，會掛在你底下成為${esc(m.child_level_name)}。你按「通過」後他才能登入，額度要你撥給他。</div>
+      <div class="row" style="margin-top:10px"><input id="refUrl" readonly value="${esc(location.origin + '/?ref=' + encodeURIComponent(a.username))}"><button class="btn" id="refCp" style="flex:0 0 auto">複製</button></div>
+      <div class="hint">推薦帳號：${esc(a.username)}</div></div>` : ''}`;
+  const rc = document.getElementById('refCp');
+  if (rc) rc.onclick = async () => { const el = document.getElementById('refUrl'); try { await navigator.clipboard.writeText(el.value); } catch { el.select(); document.execCommand('copy'); } toast('已複製推薦連結'); };
   document.getElementById('cp').onclick = () => renderChangePw(false);
   document.getElementById('lo').onclick = logout;
   if (a.level === 0) { viewSwitch(); viewRtp(); viewFx(); }
@@ -741,4 +825,4 @@ async function viewFx() {
 let lastDesk = isDesk();
 window.addEventListener('resize', () => { if (isDesk() !== lastDesk) { lastDesk = isDesk(); if (S.me && !S.preview && S.tab === 'down') viewDown(); if (S.me && !S.preview && S.tab === 'rep') viewRep(); } });
 
-boot().then(() => { if (!S.me) renderLogin(); });
+boot().then(() => { if (!S.me) { if (REF_IN_URL) renderRegister(REF_IN_URL); else renderLogin(); } });
