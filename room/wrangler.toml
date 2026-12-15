@@ -1,0 +1,21 @@
+# 多人牌桌伺服器（豪彩城信用盤）：一桌一個 Durable Object，玩家用 WebSocket 連進來。
+# 錢都在信用盤（Pages 專案 hocity-credit）：這裡用 MP_SECRET 呼叫 PAGES_URL/api/mp/sit|round|leave。
+# 部署：Cloudflare Workers Builds 連這個 repo，根目錄設 room/；Secret：MP_SECRET（跟 Pages 那邊同一個）。
+name = "hocity-room"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+PAGES_URL = "https://hocity-credit.pages.dev"
+
+[[durable_objects.bindings]]
+name = "TABLE"
+class_name = "Table"
+
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "Lobby"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Table", "Lobby"]
