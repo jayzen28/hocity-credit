@@ -15,7 +15,7 @@ import { TB, tbParse, tbPlay } from '../../lib/tb-engines.js';
 import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjResult } from '../../lib/bj-engines.js';
 import { RC_GAME, rcBad, rcSeed, rcPlan, rcTimes, rcLocate, rcStartMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo } from '../../lib/rc-engines.js';
 import { CL, CL_BASE_RTP, clState0, clKindOk, clGrab, clBuyOpen, clBuyGrab, clBuyEnd, clBuyCost } from '../../lib/cl-engines.js';
-import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles } from '../../lib/mn-engines.js';
+import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, PLINKO_ROWS, PLINKO_RISKS, plinkoDrop } from '../../lib/mn-engines.js';
 import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
@@ -1246,6 +1246,7 @@ const LIVE_GAMES = {
   'little-mary': { name: '小瑪莉', cat: 'mini', mn: 'mary' },
   'night-market-pin-ball': { name: '夜市小鋼珠', cat: 'mini', mn: 'pin' },
   'poke-and-win': { name: '戳戳樂', cat: 'mini', mn: 'poke' },
+  'thunder-plinko': { name: 'THUNDER PLINKO', cat: 'mini', mn: 'plinko' },
   'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
   'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
   'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
@@ -1259,7 +1260,7 @@ const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效�
 const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
 const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
-const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', cl: 'cl-2026-12-11' };
+const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', plinko: 'plinko-96-2026-12-16', cl: 'cl-2026-12-11' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：「永遠不會開出超過 85 萬的獎項」——算出來超過上限的結果直接作廢、重新開一局，直到不超過為止。
@@ -2033,7 +2034,9 @@ const niceFloor = (x) => { let best = 0.01; for (let e = -2; e <= 6; e++) for (c
 function mnCfg(lim) {
   const one = Math.abs(lim.v - 1) < 1e-9, unit = one ? 10 : niceFloor(lim.maxBet / 99); // 每分（每枚）多少點：台幣線 10，其他線照一注上限換
   const maxC = Math.max(1, Math.min(99, Math.floor(lim.maxBet / unit + 1e-9)));
-  return { unit, maxC, bets: [1, 2, 5, 10].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), maxN: 5, cap: lim.maxPayout };
+  return { unit, maxC, bets: [1, 2, 5, 10].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), maxN: 5, cap: lim.maxPayout,
+    // Plinko 一球的押注：每分×1、2、5、10、20、50、100（台幣線 10～1,000 點），不超過一注上限
+    pkBets: [1, 2, 5, 10, 20, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9) };
 }
 async function mnPct(c, gid) { const t = (await rtpTargets(c.db))[gid]; return t || null; }
 const maryPublic = (st) => ({ id: st.id, bets: st.bets, cost: st.cost, r: st.r, base: st.base, win: st.win, dbl: st.dbl });
@@ -2068,7 +2071,7 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const openRound = async () => { const row = await bjRow(c.db, acc.id, gid), st = bjParse(row); return { row, st: st && st.open ? st : null }; };
   if (p === '/mn/auth') {
     const { st } = k === 'mary' ? await openRound() : { st: null };
-    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
+    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: k === 'plinko' ? cfg.pkBets : cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
   }
   if (p !== '/mn/play' && p !== '/mn/double' && p !== '/mn/take') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
   if (p !== '/mn/play' && k !== 'mary') return rgsErr(req, 'ERR_VAL', '這款遊戲沒有這個動作', 400);
@@ -2156,6 +2159,17 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
     detail = { mn: 'pin', coins, m: d.m, mult: d.win ? d.m : 0 }; result = { engine: ENGINE_VER.mn, mn: 'pin', unit: cfg.unit, coins, m: d.m, red: d.red, win: d.win };
     view = { round: { ...d, coins, pay: payout } };
+  } else if (k === 'plinko') {
+    // 一球一張注單：送出的當下伺服器開出落在哪一格與路線（畫面照路線播），扣款派彩
+    const bet = b.bet, rows = b.rows, risk = b.risk;
+    if (typeof bet !== 'number' || !cfg.pkBets.some((x) => Math.abs(x - bet) < 1e-9)) return rgsErr(req, 'ERR_VAL', '沒有這個押注金額', 400);
+    if (!PLINKO_ROWS.includes(rows)) return rgsErr(req, 'ERR_VAL', '排數要在 8～16 排', 400);
+    if (!PLINKO_RISKS.includes(risk)) return rgsErr(req, 'ERR_VAL', '風險只能選低、中、高', 400);
+    stake = bet;
+    let d, redrawn = 0; do { d = plinkoDrop(E, rows, risk, rng); payout = r2(bet * d.m); } while (payout > cfg.cap && ++redrawn < 200); // 超過單局派彩上限的結果不會出現
+    if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
+    detail = { mn: 'plinko', rows, risk, m: d.m, mult: d.m }; result = { engine: ENGINE_VER.plinko, mn: 'plinko', bet, rows, risk, k: d.k, m: d.m, path: d.path };
+    view = { k: d.k, m: d.m, path: d.path, pay: payout };
   } else {
     const bet = b.bet, n = b.n === undefined ? 1 : b.n;
     if (typeof bet !== 'number' || !cfg.bets.some((x) => Math.abs(x - bet) < 1e-9)) return rgsErr(req, 'ERR_VAL', '沒有這個押注金額', 400);
