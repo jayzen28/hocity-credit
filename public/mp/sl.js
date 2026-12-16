@@ -85,14 +85,14 @@ async function showPick(msg) {
   const m = msg ? `<div class="err">${esc(msg)}</div>` : '';
   if (LOCAL) {
     if (demoBal() < DEMO_TIERS[0] * 3) demoBal(DEMO_START); // 試玩點數輸光了：補滿
-    tierBtns(DEMO_TIERS.map((t) => [t, `帶入 ${fmt(Math.min(t * DEMO_BX, demoBal()))} 點`]), `${m}試玩點數 ${fmt(demoBal())} 點（不是真錢）。桌上座位可能由系統玩家補位。`);
+    tierBtns(DEMO_TIERS.map((t) => [t, `帶入 ${fmt(Math.min(t * DEMO_BX, demoBal()))} 點`]), `${m}試玩點數 ${fmt(demoBal())} 點（不是真錢）。`);
     return;
   }
   $('tiers').innerHTML = ''; $('pnote').innerHTML = m || '連線中…';
   try {
     info = await ticket(); info.at = Date.now();
     if (!info.ws) throw new Error('多人遊戲伺服器還沒開通');
-    tierBtns(info.tiers.map((t, i) => info.balance < t * 3 ? [t, `額度需 ${fmt(t * 3)} 點以上`, true] : [t, (info.caps || [])[i] ? `每次最多射 ${fmt(info.caps[i])}` : '額度直接上桌']), `${m}可用額度 ${fmt(info.balance)} 點，坐下後額度就是籌碼，離桌全部退回。桌上座位可能由系統玩家補位。`);
+    tierBtns(info.tiers.map((t, i) => info.balance < t * 3 ? [t, `額度需 ${fmt(t * 3)} 點以上`, true] : [t, (info.caps || [])[i] ? `每次最多射 ${fmt(info.caps[i])}` : '額度直接上桌']), `${m}可用額度 ${fmt(info.balance)} 點，坐下後額度就是籌碼，離桌全部退回。`);
     if (info.seat) connect(); // 還有座位（斷線、重新整理）：直接回那一桌
   } catch (e) { $('pnote').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
