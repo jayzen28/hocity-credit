@@ -667,7 +667,7 @@ async function openBet(id) {
 }
 
 // ---------- 紀錄 ----------
-const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', preview_lobby: '預覽前台', register: '推薦註冊', approve_account: '通過註冊', reject_account: '拒絕註冊' };
+const OP_NAME = { create_account: '開帳號', give_credit: '給額度', take_credit: '收回額度', update_settings: '改設定', set_status: '改狀態', reset_password: '重設密碼', change_password: '改自己密碼', set_fx: '改匯率', set_game_switch: '開關遊戲', set_game_rtp: '設定 RTP', set_lobby: '大廳設定', preview_lobby: '預覽前台', register: '推薦註冊', approve_account: '通過註冊', reject_account: '拒絕註冊' };
 // 操作日誌的內容翻成白話（原本存的是程式用的資料）
 const ST_NAME = { active: '正常', nobet: '停押', frozen: '凍結', disabled: '停用', pending: '待審核' };
 const SET_NAME = { nickname: '暱稱', note: '備註', share_pct: '占成', rates: '退水', currency: '幣別', unit_value: '幣值', ip_lock: '綁定國家 IP', ip_countries: '可登入地區', code: '代號' };
@@ -689,6 +689,7 @@ function opText(r) {
     case 'take_credit': return `收回 ${fmt(Math.abs(d.amount))} 點到 ${esc(d.parent || '上線')}${memo}`;
     case 'update_settings': { const t = Object.entries(d).map(([k, v]) => `${SET_NAME[k] || esc(k)}改成 ${esc(setVal(k, v))}`); return t.length ? t.join('，') : ''; }
     case 'set_status': return `狀態從「${ST_NAME[d.from] || esc(d.from || '')}」改成「${ST_NAME[d.to] || esc(d.to || '')}」`;
+    case 'set_lobby': return d.game ? `${esc(d.game)} 標籤改成 ${esc(d.tag || '')}${d.until ? `（到 ${esc(d.until)}）` : ''}` : `熱門推薦改成 ${esc(String(d.hot ?? ''))}${typeof d.hot === 'number' ? ' 款' : ''}`;
     case 'set_game_switch': return `${esc(d.game || '')}${d.off ? ' 關閉維護' : ' 重新開放'}`;
     case 'set_game_rtp': return `${esc(d.game || '')} RTP ${d.target == null ? '恢復成遊戲原本的數字' : '設成 ' + d.target + '%'}`;
     case 'register': return `用推薦帳號 ${esc(d.parent || '')} 註冊${esc(d.level || '')} ${esc(d.username || '')}，等審核`;
@@ -728,7 +729,7 @@ function viewAcc() {
   if (rc) rc.onclick = async () => { const el = document.getElementById('refUrl'); try { await navigator.clipboard.writeText(el.value); } catch { el.select(); document.execCommand('copy'); } toast('已複製推薦連結'); };
   document.getElementById('cp').onclick = () => renderChangePw(false);
   document.getElementById('lo').onclick = logout;
-  if (a.level === 0) { viewSwitch(); viewRtp(); viewFx(); }
+  if (a.level === 0) { viewLobbyCfg(); viewSwitch(); viewRtp(); viewFx(); }
 }
 // 大股東：每款遊戲的 RTP。空白＝用遊戲原本的數字；上限寫死在伺服器，這裡改不了
 function viewRtp() {
@@ -756,6 +757,59 @@ function viewRtp() {
       b.disabled = true;
       try { await api('/game-rtp', { game_id: id, target: v === '' ? null : v }); await load(v === '' ? '已改回原本的數字' : '已儲存', id); }
       catch (e) { b.disabled = false; box.querySelector(`[data-rtp-row="${id}"] .rtpmsg`).textContent = e.message; }
+    });
+  };
+  load();
+}
+// 大股東：大廳設定。熱門推薦選哪幾款（照順序）、每款的 HOT／NEW 標籤與到期日
+function viewLobbyCfg() {
+  const box = document.createElement('div'); box.className = 'card'; box.id = 'lcCard'; document.getElementById('view').appendChild(box);
+  const TAGN = { hot: 'HOT', new: 'NEW', '': '不顯示' };
+  const load = async (note) => {
+    let d; try { d = await api('/lobby-cfg'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    const name = Object.fromEntries(d.items.map((x) => [x.id, x.name]));
+    let pick = d.hot ? [...d.hot] : [...d.default_hot];
+    const chips = () => pick.length ? pick.map((id, i) => `<span class="lcchip" style="display:inline-flex;align-items:center;gap:4px;margin:0 6px 6px 0;padding:5px 6px 5px 10px;border-radius:99px;border:1px solid var(--line, rgba(128,128,128,.35));font-size:13px">
+        <b style="color:var(--warn, #e0a030)">${i + 1}</b> ${esc(name[id] || id)}
+        <button class="btn ghost" data-mv="${i}" data-d="-1" title="往前" style="width:auto;padding:0 6px;font-size:12px">←</button>
+        <button class="btn ghost" data-mv="${i}" data-d="1" title="往後" style="width:auto;padding:0 6px;font-size:12px">→</button>
+        <button class="btn ghost" data-rm="${i}" title="拿掉" style="width:auto;padding:0 6px;font-size:12px">✕</button></span>`).join('') : '<span class="muted" style="font-size:13px">還沒選，熱門推薦會整區不顯示</span>';
+    box.innerHTML = `<h3 style="margin:0 0 4px">大廳設定</h3>
+      <div class="muted" style="font-size:13px;line-height:1.5">大約 10 秒內生效。</div>
+      <h4 style="margin:14px 0 6px">熱門推薦（照順序顯示）</h4>
+      <div class="muted" style="font-size:13px;margin-bottom:8px">${d.hot ? '目前：你選的' : '目前：預設（有 HOT 標籤的＋多人遊戲）'}</div>
+      <div id="lcChips">${chips()}</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        <select id="lcAdd" style="flex:1;min-width:160px"><option value="">＋ 加入一款…</option>${d.items.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>
+        <button class="btn" id="lcSave" style="width:auto;padding:6px 14px;font-size:13px">儲存熱門推薦</button>
+        ${d.hot ? '<button class="btn ghost" id="lcDef" style="width:auto;padding:6px 14px;font-size:13px">改回預設</button>' : ''}
+        <span class="muted" id="lcMsg" style="font-size:13px">${esc(note || '')}</span>
+      </div>
+      <h4 style="margin:18px 0 6px">HOT／NEW 標籤</h4>
+      <div class="muted" style="font-size:13px;line-height:1.5">日期＝顯示到那天為止（台北時間），空白＝一直顯示。</div>
+      <div style="margin-top:6px">${d.items.map((x) => `
+        <div data-tag-row="${esc(x.id)}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line, rgba(128,128,128,.25))">
+          <div style="flex:1;min-width:110px;font-weight:700">${esc(x.name)}</div>
+          <span style="font-size:12px;color:${x.now ? 'var(--warn, #e0a030)' : 'var(--muted, #888)'}">現在：${x.now ? TAGN[x.now] : '沒標籤'}${x.custom && x.tag && x.until ? `（到 ${esc(x.until)}）` : ''}${x.custom && x.tag && x.until && x.until < d.today ? '・已過期' : ''}</span>
+          <span style="display:flex;gap:6px;align-items:center;margin-left:auto;flex:none">
+            <select name="tg" style="width:auto">${['hot', 'new', ''].map((t) => `<option value="${t}"${x.tag === t ? ' selected' : ''}>${TAGN[t]}</option>`).join('')}</select>
+            <input name="until" type="date" value="${esc(x.until || '')}" style="width:auto">
+            <button class="btn" data-tag="${esc(x.id)}" style="width:auto;padding:6px 12px;font-size:13px">儲存</button>
+          </span>
+        </div>`).join('')}</div>`;
+    const redraw = () => { box.querySelector('#lcChips').innerHTML = chips(); bindChips(); };
+    const bindChips = () => {
+      box.querySelectorAll('[data-mv]').forEach((b) => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d; if (j < 0 || j >= pick.length) return; [pick[i], pick[j]] = [pick[j], pick[i]]; redraw(); });
+      box.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { pick.splice(+b.dataset.rm, 1); redraw(); });
+    };
+    bindChips();
+    box.querySelector('#lcAdd').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (v && !pick.includes(v)) { pick.push(v); redraw(); } };
+    box.querySelector('#lcSave').onclick = async () => { try { await api('/lobby-cfg', { hot: pick }); await load('熱門推薦已儲存'); } catch (e) { toast(e.message, true); } };
+    const def = box.querySelector('#lcDef'); if (def) def.onclick = async () => { try { await api('/lobby-cfg', { hot: null }); await load('已改回預設'); } catch (e) { toast(e.message, true); } };
+    box.querySelectorAll('[data-tag]').forEach((b) => b.onclick = async () => {
+      const row = box.querySelector(`[data-tag-row="${b.dataset.tag}"]`);
+      try { await api('/lobby-cfg', { tag: { id: b.dataset.tag, tag: row.querySelector('[name=tg]').value, until: row.querySelector('[name=until]').value || null } }); toast('標籤已儲存'); await load(); }
+      catch (e) { toast(e.message, true); }
     });
   };
   load();
