@@ -715,7 +715,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 25 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：25 款（含 21 點 3 款、小遊戲 4 款、娃娃機）、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
+  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 28 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && 'month' in x && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：28 款（含 21 點 3 款、小遊戲 4 款、賽馬賽艇賽車 3 款、娃娃機），每款都有本月實際 RTP、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
   ok((await set('neon-city', 98.1)).code === 'rtp_max' && (await set('neon-city', 99)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 98% 一律拒絕');
   ok((await set('neon-city', 74.9)).code === 'rtp_range' && (await set('dreamy-claw', 79.9)).code === 'rtp_range', '低於 75%（娃娃機 80%）拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
