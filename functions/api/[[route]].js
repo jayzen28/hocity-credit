@@ -640,7 +640,7 @@ route('POST', '/account/(\\d+)/password', async (ctx) => {
 // 彩票的票價／每注金額是固定點數（照台幣訂）。回這款最小的一注；一點的價值差太多的線（比一注上限還大）就先不開
 const fixedMin = (lg) => (lg.sc ? SC_MODS[lg.sc].PRICE : lg.lt ? LT[lg.lt].minStake : lg.rc ? 1 : 0); // 賽馬賽艇賽車的注金是整數點，一注上限不到 1 點的線不開
 async function lobbyFor(db, acc, env) {
-  const sw = await gameSwitches(db), line = await lineInfo(db, acc);
+  const sw = await gameSwitches(db), line = await lineInfo(db, acc), lc = await lobbyCfg(db);
   const lim = limitsFor(pointValue(line, await fxRates(db)), env);
   // 彩票的票價是固定點數（照台幣訂）：一點的價值差太多的線，大廳就先當成還沒開
   const live = (g) => { const lg = LIVE_GAMES[g.id]; return !!lg && !(fixedMin(lg) > lim.maxBet); };
@@ -650,7 +650,8 @@ async function lobbyFor(db, acc, env) {
     eff_status: await effectiveStatus(db, acc),
     line: lineForViewer(acc, line), // 大廳是能下注帳號看到的畫面：不帶幣別
     cats: LOBBY_CATS,
-    games: GAMES.filter((g) => !g.hidden && (!g.test || mpOpenFor(env, line))).map((g) => ({ id: g.id, cat: g.cat, also: g.also || [], name: g.name, tag: g.tag, color: g.color, tile: g.tile, art: g.art || null, live: live(g), maint: live(g) && gameOff(sw, g.id) })),
+    hot: lc.hot, // 大股東選的熱門推薦（照順序）；null＝照預設（HOT 標籤＋多人遊戲）
+    games: GAMES.filter((g) => !g.hidden && (!g.test || mpOpenFor(env, line))).map((g) => ({ id: g.id, cat: g.cat, also: g.also || [], name: g.name, tag: tagOf(lc, g), color: g.color, tile: g.tile, art: g.art || null, live: live(g), maint: live(g) && gameOff(sw, g.id) })),
     demo_maint: gameOff(sw, 'demo-slot'),
   };
 }
@@ -1335,6 +1336,56 @@ async function gameSwitches(db) {
 }
 const gameOff = (sw, id) => !!(sw['*'] || sw[id]);
 const MAINT_MSG = (name) => `${name} 維護中，請稍後再來`;
+// ---- 大廳設定（只有大股東）：熱門推薦選哪幾款、HOT／NEW 標籤＋到期日。存在 kv 'lobby_cfg'（JSON） ----
+// tags[id] = { tag: 'hot'|'new'|'', until: 'YYYY-MM-DD'|null }；沒設的照 lib/games.js（只認 hot，games.js 的 new 不顯示）
+let LC_CACHE = null, LC_AT = 0;
+async function lobbyCfg(db) {
+  if (LC_CACHE && Date.now() - LC_AT < 10000) return LC_CACHE;
+  let c = {};
+  try { const r = await db.prepare("SELECT v FROM kv WHERE k = 'lobby_cfg'").first(); if (r) c = JSON.parse(r.v) || {}; } catch {}
+  LC_CACHE = { hot: Array.isArray(c.hot) ? c.hot : null, tags: c.tags && typeof c.tags === 'object' ? c.tags : {} }; LC_AT = Date.now();
+  return LC_CACHE;
+}
+const twToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+function tagOf(lc, g) {
+  const t = lc.tags[g.id];
+  if (t) return t.tag && (!t.until || t.until >= twToday()) ? t.tag : '';
+  return g.tag === 'hot' ? 'hot' : '';
+}
+const LOBBY_GAMES = () => GAMES.filter((g) => !g.hidden && !g.test);
+route('GET', '/lobby-cfg', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定大廳', 403, 'forbidden');
+  LC_CACHE = null;
+  const lc = await lobbyCfg(ctx.db), isMulti = (g) => g.cat === 5 || (g.also || []).includes(5);
+  const defHot = LOBBY_GAMES().filter((g) => g.tag === 'hot' || isMulti(g)).map((g) => g.id);
+  return json({ ok: true, today: twToday(), hot: lc.hot, default_hot: defHot,
+    items: LOBBY_GAMES().map((g) => { const t = lc.tags[g.id]; return { id: g.id, name: g.name, tag: t ? t.tag || '' : (g.tag === 'hot' ? 'hot' : ''), until: t ? t.until || null : null, custom: !!t, now: tagOf(lc, g) }; }) });
+});
+route('POST', '/lobby-cfg', async (ctx) => {
+  const me = await requireLogin(ctx);
+  if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定大廳', 403, 'forbidden');
+  const b = await readJson(ctx.request), ids = new Set(LOBBY_GAMES().map((g) => g.id));
+  const lc = await lobbyCfg(ctx.db), next = { hot: lc.hot, tags: { ...lc.tags } };
+  let what = {};
+  if ('hot' in b) {
+    if (b.hot === null) next.hot = null;
+    else { if (!Array.isArray(b.hot)) throw new HttpError('熱門推薦格式不對'); next.hot = [...new Set(b.hot.map(String))].filter((id) => ids.has(id)).slice(0, 20); }
+    what.hot = next.hot ? next.hot.length : '預設';
+  }
+  if (b.tag) {
+    const id = String(b.tag.id || ''), tag = String(b.tag.tag || ''), until = b.tag.until ? String(b.tag.until) : null;
+    if (!ids.has(id)) throw new HttpError('找不到這款遊戲', 404);
+    if (!['hot', 'new', ''].includes(tag)) throw new HttpError('標籤只能是 HOT、NEW 或不顯示');
+    if (until && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new HttpError('日期格式不對');
+    if (b.tag.reset) delete next.tags[id]; else next.tags[id] = { tag, until: tag ? until : null };
+    what = { game: (GAMES.find((g) => g.id === id) || {}).name, tag: b.tag.reset ? '預設' : tag || '不顯示', until };
+  }
+  await kvSet(ctx.db, 'lobby_cfg', JSON.stringify(next)).run();
+  LC_CACHE = null;
+  await opLog(ctx, me, me.id, 'set_lobby', what);
+  return json({ ok: true });
+});
 // 大股東看各水庫的水位（開獎型彩票）
 route('GET', '/game-pool', async (ctx) => {
   const me = await requireLogin(ctx);
