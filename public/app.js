@@ -737,7 +737,7 @@ function viewRtp() {
   const load = async (note, noteId) => {
     let d; try { d = await api('/game-rtp'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     box.innerHTML = `<h3 style="margin:0 0 4px">遊戲 RTP</h3>
-      <div class="muted" style="font-size:13px;line-height:1.5">RTP＝長期下來回給玩家的比例。空白＝用遊戲原本的數字；填了就把這款的主遊戲和購買免費遊戲都調到這個數字。為了安全最高只能設 ${d.max}%（寫死在系統裡，後台改不了）。大約 10 秒內生效，只影響之後的每一注。</div>
+      <div class="muted" style="font-size:13px;line-height:1.5">RTP＝長期下來回給玩家的比例。空白＝用遊戲原本的數字；填了就把這款的主遊戲和購買免費遊戲都調到這個數字。可設定範圍 ${d.min}%～${d.max}%（寫死在系統裡，後台改不了；娃娃機最低 80%）。大約 10 秒內生效，只影響之後的每一注。</div>
       <div style="margin-top:10px">${d.items.map((x) => `
         <div class="rtprow" data-rtp-row="${esc(x.id)}" style="padding:10px 0;border-top:1px solid var(--line, rgba(128,128,128,.25))">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
