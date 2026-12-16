@@ -2592,7 +2592,7 @@ async function mpInternal(ctx, path) {
       if (!acc || !seat || seat.table_id !== String(b.table)) return json({ ok: false, code: 'no_seat', message: 'player not seated', acc: r.acc });
       const r2 = (x) => Math.round(Number(x) * 100) / 100;
       const stake = r2(r.stake), payout = r2(r.payout), house = r2(r.house);
-      if (!(stake > 0) || !(payout >= 0) || !Number.isFinite(house) || seat.chips - stake + payout < -1e-9) // 輪流制（射龍門）一局裡可能贏了又押出去，所以只檢查結算後籌碼不為負
+      if (!(stake >= 0) || !(payout >= 0) || !(stake > 0 || payout > 0) || !Number.isFinite(house) || seat.chips - stake + payout < -1e-9) // 輪流制（射龍門）一局裡可能贏了又押出去，所以只檢查結算後籌碼不為負
         return json({ ok: false, code: 'bad', message: 'bad result', acc: r.acc });
       if ((await effectiveStatus(db, acc)) !== 'active') kick.push(acc.id);
       const snap = await betSnapshot(db, acc, lg.cat);
