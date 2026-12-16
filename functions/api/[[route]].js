@@ -16,7 +16,7 @@ import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjRes
 import { RC_GAME, rcBad, rcPlan, rcTimes, rcLocate, rcStartMs, rcCloseMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo, rcKnown, rcSetSeed, rcCandSeed, rcPayouts, rcChoose, rcRhythm, rcCandCount, rcBaseRtp, RC_CTL } from '../../lib/rc-engines.js';
 import { CL, CL_BASE_RTP, clState0, clKindOk, clGrab, clBuyOpen, clBuyGrab, clBuyEnd, clBuyCost } from '../../lib/cl-engines.js';
 import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, PLINKO_ROWS, PLINKO_RISKS, plinkoDrop, pusherPlay, sicboBets, sicboRoll } from '../../lib/mn-engines.js';
-import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange, monthAdj, prevWeight } from '../../lib/rtp.js';
+import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange, monthAdj, prevWeight, monthGov } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -1680,6 +1680,8 @@ async function playGate(c, gs, rid) {
   return !!(r.meta && r.meta.changes);
 }
 
+// 開獎型彩票沒有水庫時實測的 RTP（node scripts/rtp-lt.mjs，2026-12-11）：本月修正往這個數字拉
+const LT_BASE_RTP = { bingo: 0.73, superlotto: 0.69, vnlottery: 0.62 };
 // ---- 開獎型彩票（賓果、超多彩、越南建設彩）：/lt/auth、/lt/play ----
 // 玩家送出投注單，伺服器當下開獎、扣款、派彩（一次購買＝一張注單，多期也在同一張裡）。
 // 水庫：獎金只從下注累積的池子付（game_pool 表）。三種做法都寫好了，用環境變數 POOL_SCOPE 切換：
@@ -1724,12 +1726,13 @@ async function ltHandle(c, req, p, b, gs, acc, eff, lg, lim, line) {
     const clearRid = () => (rid ? c.db.prepare('UPDATE game_sessions SET last_rid = NULL WHERE token = ? AND last_rid = ?').bind(gs.token, rid).run() : null);
     // 開獎：超過單局派彩上限的結果不會出現（重開）。有水庫時先把新的水位寫回去；同時有別人也在動同一個水庫就重讀、重開
     const usePool = poolScopeOf(c.env) !== 'none', scope = poolScopeId(c.env, line), rng = cryptoRng(), cap = lim.maxPayout;
+    const gov = usePool ? null : monthGov(await monthDelta(c.db, gs.game_id, LT_BASE_RTP[lg.lt] || 0.7)); // 本月修正（有水庫時水庫自己管）
     let r, redrawn = 0, pool0 = null, pool1 = null, saved = !usePool;
     for (let attempt = 0; attempt < 5; attempt++) {
       const row = usePool ? await poolRead(c, scope, gs.game_id) : null;
       try { pool0 = row ? JSON.parse(row.state) : G.pool0(); } catch (e) { pool0 = G.pool0(); }
       let i = 0;
-      do { pool1 = JSON.parse(JSON.stringify(pool0)); r = G.play(ps.slip, pool1, rng, usePool); if (i) redrawn++; } while (r.win > cap && ++i < 200);
+      do { r = govDraw(() => { pool1 = JSON.parse(JSON.stringify(pool0)); return G.play(ps.slip, pool1, rng, usePool); }, (o) => o.win < ps.cost, gov, rnd01); if (i) redrawn++; } while (r.win > cap && ++i < 200);
       if (r.win > cap) { await clearRid(); return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400); } // 保險：理論上走不到
       if (!usePool || (await poolSave(c, scope, gs.game_id, row, pool1))) { saved = true; break; }
     }
@@ -1780,9 +1783,9 @@ async function tbHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     if (ps.stake > acc.balance) return rgsErr(req, 'ERR_IPB', '額度不足', 400);
     if (!(await playGate(c, gs, rid))) return rgsErr(req, 'ERR_VAL', '操作太快，請稍候再試', 429);
     const clearRid = () => (rid ? c.db.prepare('UPDATE game_sessions SET last_rid = NULL WHERE token = ? AND last_rid = ?').bind(gs.token, rid).run() : null);
-    const rng = cryptoRng(), cap = lim.maxPayout;
+    const rng = cryptoRng(), cap = lim.maxPayout, gov = monthGov(await monthDelta(c.db, gs.game_id, g.tier / 100)); // 本月修正：目標＝這一檔賠率的 RTP
     let r, redrawn = 0, i = 0;
-    do { r = tbPlay(lg.tb, ps.bets, rng); if (i) redrawn++; } while (r.win > cap && ++i < 200); // 照現在的上限走不到（一局最多押 10,000、最高 1 賠 35）
+    do { r = govDraw(() => tbPlay(lg.tb, ps.bets, rng), (o) => o.win < ps.stake, gov, rnd01); if (i) redrawn++; } while (r.win > cap && ++i < 200); // 照現在的上限走不到（一局最多押 10,000、最高 1 賠 35）
     if (r.win > cap) { await clearRid(); return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400); }
     const roundId = 'tb' + lg.tb + '-' + randomHex(12);
     let after;
