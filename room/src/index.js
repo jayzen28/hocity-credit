@@ -190,7 +190,7 @@ export class Table extends DurableObject {
     this.st.queue = this.st.queue || [];
     if (seat) { // 斷線重連
       seat.away = null; seat.name = ident.name;
-      for (const ws of this.socketsOf(ident.acc)) if (ws !== server) { this.send(ws, { t: 'err', msg: '你在別的視窗打開了這一桌' }); ws.close(4001, 'replaced'); }
+      for (const ws of this.socketsOf(ident.acc)) if (ws !== server) { this.send(ws, { t: 'err', msg: '您在別的視窗打開了這一桌' }); ws.close(4001, 'replaced'); }
     } else if (this.st.queue.some((q) => q.acc === ident.acc)) { // 排隊中重新連上
       for (const ws of this.socketsOf(ident.acc)) if (ws !== server) ws.close(4001, 'replaced');
     } else if (this.humans().length >= this.G().maxSeats || (this.st.queue.length && this.G().turnBased)) {
@@ -244,7 +244,7 @@ export class Table extends DurableObject {
     while (s.queue.length && this.humans().length < G.maxSeats) {
       const q = s.queue.shift();
       const err = await this.sitHuman(q.ident);
-      for (const ws of this.socketsOf(q.acc)) this.send(ws, err ? { t: 'err', msg: err } : { t: 'note', msg: '輪到你了，已經幫你上桌' });
+      for (const ws of this.socketsOf(q.acc)) this.send(ws, err ? { t: 'err', msg: err } : { t: 'note', msg: '輪到您了，已經幫您上桌' });
       if (err) for (const ws of this.socketsOf(q.acc)) ws.close(4000, 'sit failed');
     }
   }
@@ -273,7 +273,7 @@ export class Table extends DurableObject {
     if (m.t === 'leave' && seat) {
       seat.leaving = true;
       const inHand = IN_HAND.includes(this.st.phase) && this.st.h && this.st.h.order.includes(seat.sid);
-      if (!inHand) await this.removeHuman(seat, '你已離桌'); // 沒參加這一局（局中才坐下的）：馬上走
+      if (!inHand) await this.removeHuman(seat, '您已離桌'); // 沒參加這一局（局中才坐下的）：馬上走
       else {
         for (const w of this.socketsOf(seat.acc)) this.send(w, { t: 'note', msg: '這一手翻完就離桌（已放進底池的不退）' });
         if (this.st.phase === 'side' && this.st.h && this.st.h.cur && this.st.h.cur.sid !== seat.sid) { await this.dropLeavers(); await this.save(); this.broadcast(); }
@@ -376,7 +376,7 @@ export class Table extends DurableObject {
         if (IN_HAND.includes(s.phase) && s.h && s.h.order.includes(x.sid)) continue; // 這一局有參加的：由 dropLeavers 處理
         const between = !IN_HAND.includes(s.phase);
         if (between && !x.leaving && !x.away && x.chips < s.ante) await this.topUp(x); // 桌上籌碼輸光但額度還有：先補，不踢
-        const why = x.leaving ? (x.kickMsg || '你已離桌') : x.away && now - x.away >= AWAY_KICK_MS ? '斷線太久，已自動離桌' : between && x.chips < s.ante ? '額度不足，已自動離桌' : null;
+        const why = x.leaving ? (x.kickMsg || '您已離桌') : x.away && now - x.away >= AWAY_KICK_MS ? '斷線太久，已自動離桌' : between && x.chips < s.ante ? '額度不足，已自動離桌' : null;
         if (why) await this.removeHuman(x, why);
       }
     }
@@ -406,7 +406,7 @@ export class Table extends DurableObject {
           if (this.apply(seat, d.pass ? d : { ...d, amt: d.amt / 100 })) this.apply(seat, { pass: true });
         }
         else { // 時間到沒操作＝不射；連續 G.idleKick 次沒操作請下桌（Jay 12/16）
-          if (seat && !seat.away && !seat.leaving) { seat.idle = (seat.idle || 0) + 1; if (seat.idle >= (G.idleKick || 5)) { seat.leaving = true; seat.kickMsg = `連續 ${G.idleKick || 5} 次未操作，已請你離桌`; } }
+          if (seat && !seat.away && !seat.leaving) { seat.idle = (seat.idle || 0) + 1; const K = G.idleKick || 5; if (seat.idle >= K) { seat.leaving = true; seat.kickMsg = `連續 ${K} 次未操作，已請您離桌`; } else if (seat.idle === K - 1) for (const ws of this.socketsOf(seat.acc)) this.send(ws, { t: 'note', msg: `若連續 ${K} 次未操作，將請您離桌` }); }
           this.apply(seat, { pass: true, timeout: true });
         }
       }
@@ -571,7 +571,7 @@ export class Table extends DurableObject {
       h.order = h.order.filter((x) => x !== sid);
       h.idx = h.order.includes(curSid) ? h.order.indexOf(curSid) : oldIdx - 1;
       h.gone = [...(h.gone || []), sid];
-      await this.removeHuman(seat, seat.leaving ? (seat.kickMsg || '你已離桌，剩下的籌碼已退回額度') : '斷線太久，已自動離桌');
+      await this.removeHuman(seat, seat.leaving ? (seat.kickMsg || '您已離桌，剩下的籌碼已退回額度') : '斷線太久，已自動離桌');
     }
   }
   // 一個底池打到一半，只剩一個真人時：系統玩家陸續進來（每繞一圈最多進來一個），進來時放一份底注、前 3 次輪到有押注上限。

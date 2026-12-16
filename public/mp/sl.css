@@ -299,3 +299,4 @@ button{font:inherit;color:inherit;cursor:pointer}
 .mob #qbar{font-size:21px;top:80px}
 #act .row.late{justify-content:center;margin:-2px 0 6px;padding:3px 10px;border-radius:8px;background:rgba(242,200,106,.16);color:var(--gold2);font-size:14px;font-weight:700}
 .mob #act .row.late{font-size:18px}
+#qbar #qtxt{white-space:nowrap}

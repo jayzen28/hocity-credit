@@ -89,7 +89,7 @@ if (run(3)) {
   ok(t3 && t3.humans === 5 && t3.queue === 1, '選桌畫面：第 3 桌 5 人、排隊 1', t3);
   bs[0].send({ t: 'leave' });
   ok(await until(() => mine(q), 30000), '有人離桌，排隊的人直接上桌', q.notes);
-  ok(q.notes.some((x) => /輪到你了/.test(x)), '上桌時有提示', q.notes);
+  ok(q.notes.some((x) => /輪到您了/.test(x)), '上桌時有提示', q.notes);
   await leaveAll(...bs.slice(1), q);
 }
 
@@ -98,7 +98,8 @@ if (run(4)) {
   const A = await mkUser('i4', 2000), B = await mkUser('j4', 2000);
   const ba = await bot(A, 'I', idle, 0, 4), bb = await bot(B, 'J', passAll, 0, 4);
   ok(await until(() => ba.left, 120000), '連續沒操作的人被請下桌', ba.notes);
-  ok(ba.left && /連續 5 次未操作/.test(ba.left.msg), '顯示「連續 5 次未操作，已請你離桌」', ba.left);
+  ok(ba.left && /連續 5 次未操作/.test(ba.left.msg), '顯示「連續 5 次未操作，已請您離桌」', ba.left);
+  ok(ba.notes.some((x) => /若連續 5 次未操作，將請您離桌/.test(x)), '第 4 次沒操作時先提醒「若連續 5 次未操作，將請您離桌」', ba.notes);
   await leaveAll(bb);
 }
 

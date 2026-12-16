@@ -2542,7 +2542,7 @@ async function mpInternal(ctx, path) {
     const seat = await db.prepare('SELECT * FROM mp_seats WHERE account_id = ?').bind(acc.id).first();
     if (seat && seat.table_id === String(b.table)) return json({ ok: true, chips: seat.chips, rejoin: true });
     if (seat) {
-      if (t - seat.updated_at < 120 && !b.force) return json({ ok: false, code: 'seated', message: '你在另一桌還有座位，請先回那一桌離桌', table: seat.table_id, game: seat.game_id });
+      if (t - seat.updated_at < 120 && !b.force) return json({ ok: false, code: 'seated', message: '您在另一桌還有座位，請先回那一桌離桌', table: seat.table_id, game: seat.game_id });
       await mpRelease(db, seat, '牌桌逾時，籌碼退回');
     }
     const min = Math.round(Number(b.min) * 100) / 100, want = Math.round(Number(b.buyin) * 100) / 100;

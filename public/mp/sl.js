@@ -80,7 +80,7 @@ function tierBtns(list, note) {
   document.querySelectorAll('.tier').forEach((b) => b.onclick = () => { AU.unlock(); tier = Number(b.dataset.i); localStorage.setItem('slTier', tier); if (LOCAL) connect(); else showTables(); });
 }
 // 選桌：這個底注的 8 桌，看得到每桌底池、人數、排隊人數（Jay 12/16）。坐滿的桌可以排隊
-const QUEUE_RULES = `<h3>排隊上桌</h3><ul><li>前面的人離桌、輪到你，就直接幫你上桌，額度整筆帶上桌。</li><li>上桌後放一份底注進底池，排在這一輪最後面。</li><li>剛上桌前 3 次輪到你，最多只能押底池的 1/4、1/2、3/4，第 4 次起才能押整個底池。</li><li>輪到你沒操作當作不射；連續 5 次沒操作會請你離桌。</li><li>排隊時可以先看這一桌，按「取消排隊」就不排了。</li></ul>`;
+const QUEUE_RULES = `<h3>排隊上桌</h3><ul><li>前面的人離桌、輪到您，就直接幫您上桌，額度整筆帶上桌。</li><li>上桌後放一份底注進底池，排在這一輪最後面。</li><li>剛上桌前 3 次輪到您，最多只能押底池的 1/4、1/2、3/4，第 4 次起才能押整個底池。</li><li>輪到您沒操作當作不射；連續 5 次沒操作會請您離桌。</li><li>排隊時可以先看這一桌，按「取消排隊」就不排了。</li></ul>`;
 async function showTables(msg) {
   clearTimeout(tblTimer);
   $('cover').classList.add('tbls');
@@ -165,7 +165,7 @@ const send = (o) => {
     if (!local) return;
     const r = local.send(o) || {};
     if (r.emo) bubble(mySid(), r.emo);
-    if (r.left != null) { localStorage.removeItem('slDemoTable'); demoBal(demoBal() + r.left); local = null; S = null; showPick(`你已離桌，帶回 ${fmt(r.left)} 點`); }
+    if (r.left != null) { localStorage.removeItem('slDemoTable'); demoBal(demoBal() + r.left); local = null; S = null; showPick(`您已離桌，帶回 ${fmt(r.left)} 點`); }
     return;
   }
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
@@ -178,7 +178,7 @@ const POT = [930, 478], SHOE = [985, 300];
 const CARD_AT = { L: [468, 418], M: [598, 418], R: [728, 418] };
 const mySid = () => { const x = S && S.seats.find((y) => y.me); return x ? x.id : null; };
 const seatOf = (id) => S && S.seats.find((x) => x.id === id);
-const who = (id) => { const x = seatOf(id); return x ? (x.me ? '你' : x.name) : '玩家'; };
+const who = (id) => { const x = seatOf(id); return x ? (x.me ? '您' : x.name) : '玩家'; };
 let seatPos = {};
 function layoutSeats() {
   seatPos = {};
@@ -297,7 +297,7 @@ function onState(m) {
   $('emoB').style.display = me ? '' : 'none'; if (!me) $('emos').classList.remove('on'); // 排隊旁觀時不能丟表情
   $('cover').classList.remove('tbls');
   $('qbar').classList.toggle('on', !me && m.myQueue > 0);
-  if (!me && m.myQueue > 0) $('qtxt').textContent = `第 ${m.no} 桌排隊中：你是第 ${m.myQueue} 位，輪到就直接上桌`;
+  if (!me && m.myQueue > 0) $('qtxt').textContent = `第 ${m.no} 桌排隊中：您是第 ${m.myQueue} 位，請留意，當輪到您時將直接上桌`;
   // 新的一局：每人放底注進底池
   if (h && S.round !== seen.round) {
     seen.round = S.round; clearCards();
@@ -436,7 +436,7 @@ async function resolveTurn(c, instant) {
   if (m && m.classList.contains('back')) await flipCard(m, c.third, cls); else placeCard('M', c.third, { cls });
   $('betTag').classList.remove('on');
   const from = seatPos[c.sid] || POS_ME, d = c.delta || 0, mine = c.sid === mySid();
-  const nm = mine ? '你' : who(c.sid);
+  const nm = mine ? '您' : who(c.sid);
   if (good) {
     banner(c.act.side ? '猜中！' : '射中！', `${esc(nm)} ${sgn(d)}`); burst(false); AU.win(); flyChips(POT, from, 7, 200);
     if (S.hand && S.hand.pot <= 0) setTimeout(() => banner('底池清空！', '馬上重新開池', ''), 1500);
@@ -476,10 +476,10 @@ function tick() {
   let t = '', sub = '';
   if (s.phase === 'wait') { t = '等待其他玩家…'; sub = '有人坐下就開始'; }
   else if (s.phase === 'bet') { t = `下一池 ${left} 秒後開始`; sub = `每人放底注 ${fmt(s.ante)} 進底池`; }
-  else if (s.phase === 'side' && h && h.next) { const me = h.next.sid === mySid(); t = me ? `${left} 秒後輪到你` : `${left} 秒後發牌給 ${esc(who(h.next.sid))}`; sub = '發牌前可以押旁注'; }
+  else if (s.phase === 'side' && h && h.next) { const me = h.next.sid === mySid(); t = me ? `${left} 秒後輪到您` : `${left} 秒後發牌給 ${esc(who(h.next.sid))}`; sub = '發牌前可以押旁注'; }
   else if (s.phase === 'turn' && c) {
     const me = c.sid === mySid();
-    t = me ? '輪到你' : `輪到 ${esc(who(c.sid))}`;
+    t = me ? '輪到您' : `輪到 ${esc(who(c.sid))}`;
     sub = c.kind === 'pair' ? '門柱同點：猜大或猜小' : `門柱 ${RANKS[c.posts[0] % 13]}、${RANKS[c.posts[1] % 13]}：射不射？`;
   } else if (s.phase === 'squeeze' && c) { t = c.sid === mySid() ? '咪牌' : `${esc(who(c.sid))} 咪牌中`; sub = `押 ${fmt(c.act.bet)}`; }
   else if (s.phase === 'reveal' && c && holdReveal) { t = `${esc(who(c.sid))} 開牌中`; sub = `押 ${fmt(c.act.bet)}`; }
@@ -491,7 +491,7 @@ function tick() {
   else if (s.phase === 'show' && s.last && s.last.sl) {
     const mine = s.last.nets.find((x) => x.id === mySid());
     t = s.last.carry > 0 ? `沒人能再射，底池 ${fmt(s.last.carry)} 留到下一池` : '底池射光，這一池結束';
-    if (mine) sub = `你這池 <span class="${mine.net >= 0 ? 'up' : 'down'}">${sgn(mine.net)}</span>`;
+    if (mine) sub = `您這池 <span class="${mine.net >= 0 ? 'up' : 'down'}">${sgn(mine.net)}</span>`;
   }
   $('msg').innerHTML = `${t}${sub ? `<small>${sub}</small>` : ''}`;
 }
@@ -510,7 +510,7 @@ function renderAct() {
   const q4 = [['底注', my.min], ['¼ 池', h.pot / 4], ['½ 池', h.pot / 2], [my.max >= h.pot ? '全池' : '最大', my.max]].map(([l, v]) => [l, Math.round(Math.min(my.max, Math.max(my.min, v)) * 100) / 100]);
   const sides = c.kind === 'pair' ? (c.sides || []) : null;
   box.innerHTML = `
-    <div class="row hd"><span>${c.kind === 'pair' ? '門柱同點，猜第三張比門柱大或小' : `第三張落在 <b>${RANKS[c.posts[0] % 13]}</b> 和 <b>${RANKS[c.posts[1] % 13]}</b> 中間就射中`}</span><span>押 ${fmt(my.min)}～${fmt(my.max)}</span></div>${my.late ? `<div class="row late">新上桌：這次最多押 ${({ 0.25: '1/4', 0.5: '1/2', 0.75: '3/4' })[my.late] || ''} 底池（第 4 次輪到起不限）</div>` : ''}
+    <div class="row hd"><span>${c.kind === 'pair' ? '門柱同點，猜第三張比門柱大或小' : `第三張落在 <b>${RANKS[c.posts[0] % 13]}</b> 和 <b>${RANKS[c.posts[1] % 13]}</b> 中間就射中`}</span><span>押 ${fmt(my.min)}～${fmt(my.max)}</span></div>${my.late ? `<div class="row late">新上桌：此次最多押 ${({ 0.25: '1/4', 0.5: '1/2', 0.75: '3/4' })[my.late] || ''} 底池（第 4 輪將不限）</div>` : ''}
     <div class="row">${q4.map(([l, v]) => `<button class="q" data-v="${v}">${l}</button>`).join('')}</div>
     <div class="row">${my.max > my.min ? `<input id="rng" type="range" min="${my.min}" max="${my.max}" step="${step}" value="${amt}">` : '<span style="flex:1"></span>'}<span class="amt" id="amtv"></span></div>
     <div class="sub"><span id="win"></span><span id="risk"></span></div>
@@ -595,20 +595,20 @@ const SIDE_HELP = [['門柱對子', '兩張門柱同點', '1 賠 11'], ['牌型'
 const ex = (a, b, c3, t) => `<div class="ex">${a}${c3}${b}<div class="t">${t}</div></div>`;
 const mc = (r, s = 0) => mini(s * 13 + r - 1), qm = (t) => `<span class="mini q">${t}</span>`;
 $('rulesBody').innerHTML = `
-  <h4>怎麼玩</h4><p>開池時每人放一份底注進底池，照座位輪流。輪到你時發兩張門柱，你可以不射，或押「底注～整個底池」之間的金額。A 最小、K 最大。押了之後第三張由你自己咪牌（拖著慢慢掀開）。</p>
-  ${ex(mc(4), mc(10, 3), qm('?'), '門柱 <b>4</b> 和 <b>10</b>：第三張是 5～9 就<b>射中</b>，從底池拿走你押的錢（贏的錢抽 5%）。')}
+  <h4>怎麼玩</h4><p>開池時每人放一份底注進底池，照座位輪流。輪到您時發兩張門柱，您可以不射，或押「底注～整個底池」之間的金額。A 最小、K 最大。押了之後第三張由您自己咪牌（拖著慢慢掀開）。</p>
+  ${ex(mc(4), mc(10, 3), qm('?'), '門柱 <b>4</b> 和 <b>10</b>：第三張是 5～9 就<b>射中</b>，從底池拿走您押的錢（贏的錢抽 5%）。')}
   ${ex(mc(4), mc(10, 3), mc(10, 2), '第三張跟門柱同點＝<b>撞柱</b>，押注的 <b>2 倍</b>放進底池。')}
   ${ex(mc(4), mc(10, 3), mc(12, 1), '其他點數＝<b>射出</b>，押注放進底池。')}
   ${ex(mc(6), mc(7, 3), '', '門柱相鄰（例如 6、7）：中間沒有牌，自動過。')}
   ${ex(mc(8), mc(8, 3), qm('▲▼'), '門柱同點：改<b>猜大或猜小</b>，猜中從底池拿走押注；第三張又是 8（<b>三條</b>）押注 <b>3 倍</b>進底池。一對 A 只能猜大、一對 K 只能猜小。')}
   <h4>底池打完才重開</h4><p>不限圈數，一直輪流射到底池被射光為止，大家再重放底注重開一個底池。如果桌上已經沒有人射得起（額度不夠、斷線或離桌），底池留在這一桌，等有人坐下繼續搶。底池打很久時，每 10 圈會先記一次注單。</p>
-  <h4>選桌、中途上桌</h4><p>每種底注有 8 桌，選桌畫面看得到每桌目前的底池和人數。底池打到一半也可以直接上桌：先放一份底注進底池，排在這一輪最後面。剛上桌前 3 次輪到你，最多只能押底池的 1/4、1/2、3/4，第 4 次起才能押整個底池；底池射光重開後就沒有這個限制。</p>
-  <h4>排隊</h4><p>一桌最多 5 人，坐滿可以排隊，前面有人離桌就照順序直接幫你上桌。排隊時可以先看這一桌。</p>
+  <h4>選桌、中途上桌</h4><p>每種底注有 8 桌，選桌畫面看得到每桌目前的底池和人數。底池打到一半也可以直接上桌：先放一份底注進底池，排在這一輪最後面。剛上桌前 3 次輪到您，最多只能押底池的 1/4、1/2、3/4，第 4 次起才能押整個底池；底池射光重開後就沒有這個限制。</p>
+  <h4>排隊</h4><p>一桌最多 5 人，坐滿可以排隊，前面有人離桌就照順序直接幫您上桌。排隊時可以先看這一桌。</p>
   <h4>離桌</h4><p>隨時可以按「離桌」，這一手翻完就離開，桌上籌碼全部退回額度；已經放進底池的錢留在底池，由還在桌上的人繼續搶。</p>
   <h4>押注上限</h4><p>最多押整個底池<span id="capRule"></span>，也不能超過自己籌碼的一半（同點時三分之一），撞柱一定付得出來。</p>
   <h4>旁注（平台坐莊）</h4><p>打底池的過程中隨時可以押旁注，押的是<b>下一手</b>：每一手發門柱前有 4 秒，發牌那一刻鎖住。每點一下加一份底注，每種每手最多 10 份。不管射門的人射不射，第三張都會翻開：</p>
   <table class="sb">${SIDE_HELP}</table><p>門柱一翻開就先結算門柱對子、柱和大小；第三張翻開再結算牌型。</p><p>這一池結束時還沒用到的旁注原數退回。</p>
-  <h4>其他</h4><p>輪到你 15 秒沒決定當作不射，連續 5 次沒操作會請你離桌；咪牌 8 秒沒開自動翻開。桌上座位可能由系統玩家補位，系統玩家照一般打法玩，看不到任何玩家看不到的牌，也不影響發牌。</p>`;
+  <h4>其他</h4><p>輪到您 15 秒沒決定當作不射，連續 5 次沒操作會請您離桌；咪牌 8 秒沒開自動翻開。桌上座位可能由系統玩家補位，系統玩家照一般打法玩，看不到任何玩家看不到的牌，也不影響發牌。</p>`;
 
 // ── 按鈕
 $('stage').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) e.target.closest('.panel').classList.remove('on'); if (!e.target.closest('#emos,#emoB')) $('emos').classList.remove('on'); });
