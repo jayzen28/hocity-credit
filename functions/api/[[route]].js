@@ -16,7 +16,7 @@ import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjRes
 import { RC_GAME, rcBad, rcSeed, rcPlan, rcTimes, rcLocate, rcStartMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo } from '../../lib/rc-engines.js';
 import { CL, CL_BASE_RTP, clState0, clKindOk, clGrab, clBuyOpen, clBuyGrab, clBuyEnd, clBuyCost } from '../../lib/cl-engines.js';
 import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles } from '../../lib/mn-engines.js';
-import { RTP_STATS, RTP_MAX, RTP_MIN, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
+import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
   const { request, env } = ctx;
@@ -1362,7 +1362,7 @@ route('POST', '/game-switch', async (ctx) => {
   return json({ ok: true, id: g.id, off: !!off });
 });
 
-// ---- 後台設定 RTP（只有大股東）：每款遊戲一個目標值，空白＝用遊戲原本的數字。上限 RTP_MAX（97%）寫死在 lib/rtp.js，後台改不了 ----
+// ---- 後台設定 RTP（只有大股東）：每款遊戲一個目標值，空白＝用遊戲原本的數字。範圍 RTP_MIN～RTP_MAX（75～98%）寫死在 lib/rtp.js，後台改不了 ----
 const RTP_MODE_NAME = (gameId, mode) => (mode === 'base' ? ((LIVE_GAMES[gameId] || {}).sc ? '每一張' : '主遊戲') : gameId === 'neon-city' ? (mode === 'buy6' ? '購買 6★' : '購買 5★') : '購買「' + (((DS_MODS[(LIVE_GAMES[gameId] || {}).ds] || { BUYS: [] }).BUYS[+mode.slice(3)] || {}).name || mode) + '」');
 let RTP_CACHE = null, RTP_AT = 0;
 async function rtpTargets(db) {
@@ -1387,7 +1387,7 @@ route('GET', '/game-rtp', async (ctx) => {
     modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })),
     ...BJ_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主注', rtp: BJ_BASE_RTP }] })),
     ...MN_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: MN_BASE[MN_GAME[id]] }] })),
-    ...(LIVE_GAMES[CL_ID] ? [{ id: CL_ID, name: LIVE_GAMES[CL_ID].name, target: t[CL_ID] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: CL_BASE_RTP }] }] : [])] });
+    ...(LIVE_GAMES[CL_ID] ? [{ id: CL_ID, name: LIVE_GAMES[CL_ID].name, target: t[CL_ID] || null, min: RTP_MIN_CLAW, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: CL_BASE_RTP }] }] : [])] });
 });
 route('POST', '/game-rtp', async (ctx) => {
   const me = await requireLogin(ctx);
@@ -1404,7 +1404,7 @@ route('POST', '/game-rtp', async (ctx) => {
   const v = Math.round(Number(b.target) * 10) / 10;
   if (!(v > 0)) throw new HttpError('RTP 請填數字，例如 95');
   if (v > RTP_MAX) throw new HttpError(`為了安全，RTP 最高只能設到 ${RTP_MAX}%`, 400, 'rtp_max');
-  const rg = isBj ? { min: RTP_MIN, max: RTP_MAX } : rtpRange(id);
+  const rg = id === CL_ID ? { min: RTP_MIN_CLAW, max: RTP_MAX } : isBj ? { min: RTP_MIN, max: RTP_MAX } : rtpRange(id);
   if (v < rg.min || v > rg.max) throw new HttpError(`${name} 可以設定的範圍是 ${rg.min}%～${rg.max}%`, 400, 'rtp_range');
   await kvSet(ctx.db, 'rtp:' + id, v).run();
   RTP_CACHE = null; await opLog(ctx, me, me.id, 'set_game_rtp', { game: name, target: v });
@@ -1702,7 +1702,7 @@ async function tbHandle(c, req, p, b, gs, acc, eff, lg, lim) {
 // 水位：環境變數 BJ_RTP（例 94）；不設＝完全照牌靴順序發（約 99.7／98.6／98.3%）。
 const BJ_IDS = Object.keys(BJ_VARIANT);
 const bjIdle = (env) => { const v = Number(env && env.BJ_IDLE_SEC); return v >= 0 && env.BJ_IDLE_SEC !== undefined && env.BJ_IDLE_SEC !== '' ? v : 300; };
-// 水位（返還率）：跟官網試玩同一檔 94%；大股東在後台「遊戲 RTP」可以逐款改（80～97%）。環境變數 BJ_RTP 可以換掉預設（0＝完全照牌靴順序發，測試用）
+// 水位（返還率）：跟官網試玩同一檔 94%；大股東在後台「遊戲 RTP」可以逐款改（75～98%）。環境變數 BJ_RTP 可以換掉預設（0＝完全照牌靴順序發，測試用）
 const BJ_BASE_RTP = 94;
 async function bjPct(c, gid) {
   const t = (await rtpTargets(c.db))[gid];
