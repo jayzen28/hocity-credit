@@ -548,6 +548,13 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   }
   if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });
 }
+// 賽馬、賽艇、賽車依本月 RTP 挑賽果（2026-12-16）：後台 RTP 清單看得到本月實際 RTP、可以設 75～98
+{
+  const li = await bossOk('/game-rtp'), it = li.items.filter((x) => ['dope-derby', 'dope-boat', 'dope-racing'].includes(x.id));
+  ok(it.length === 3 && it.every((x) => x.min === 75 && x.max === 98 && x.month && x.month.stake > 0 && x.modes[0].name === '畫面賠率'), '賽馬賽艇賽車在後台 RTP 清單、有本月實際 RTP', it);
+  const s1 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 92 }), s2 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 98.5 }), s3 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: null });
+  ok(s1.ok && s1.target === 92 && !s2.ok && s3.ok, '賽馬 RTP 可設 92、98.5 被拒、可清掉', { s1, s2, s3 });
+}
 // 小遊戲：小瑪莉（押水果、有中先掛著贏分，可比倍或收分，一局一張注單）、夜市小鋼珠（按白鈕當下開）、戳戳樂（每格獨立開，連戳是一張注單）
 {
   await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測小遊戲' });
