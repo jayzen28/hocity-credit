@@ -15,7 +15,7 @@ import { TB, tbParse, tbPlay } from '../../lib/tb-engines.js';
 import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjResult } from '../../lib/bj-engines.js';
 import { RC_GAME, rcBad, rcPlan, rcTimes, rcLocate, rcStartMs, rcCloseMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo, rcKnown, rcSetSeed, rcCandSeed, rcPayouts, rcChoose, rcRhythm, rcCandCount, rcBaseRtp, RC_CTL } from '../../lib/rc-engines.js';
 import { CL, CL_BASE_RTP, clState0, clKindOk, clGrab, clBuyOpen, clBuyGrab, clBuyEnd, clBuyCost } from '../../lib/cl-engines.js';
-import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, PLINKO_ROWS, PLINKO_RISKS, plinkoDrop, pusherPlay } from '../../lib/mn-engines.js';
+import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, PLINKO_ROWS, PLINKO_RISKS, plinkoDrop, pusherPlay, sicboBets, sicboRoll } from '../../lib/mn-engines.js';
 import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange, monthAdj, prevWeight } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
@@ -1233,6 +1233,7 @@ const LIVE_GAMES = {
   'dragon-tiger': { name: '龍虎', cat: 'casino', tb: 'dragontiger' },
   'roulette': { name: '輪盤', cat: 'casino', tb: 'roulette' },
   'fish-prawn-crab': { name: '魚蝦蟹', cat: 'casino', tb: 'fpc' },
+  'sicbo-3d': { name: '黃金骰寶', cat: 'casino', mn: 'sicbo' },
   // bj＝21 點：伺服器發牌並記住這一局打到哪裡，玩家每個動作都送到 /api/rgs/bj/act（lib/bj-engines.js）
   'blackjack': { name: 'Blackjack 21點', cat: 'casino', bj: 'classic' },
   'free-bet-blackjack': { name: 'Free Bet 21點', cat: 'casino', bj: 'freebet' },
@@ -1265,7 +1266,7 @@ const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效�
 const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
 const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
-const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', plinko: 'plinko-96-2026-12-16', pusher: 'pusher-96-2026-12-16', cl: 'cl-2026-12-11' };
+const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', plinko: 'plinko-96-2026-12-16', pusher: 'pusher-96-2026-12-16', sicbo: 'sicbo-96-2026-12-16', cl: 'cl-2026-12-11' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：「永遠不會開出超過 85 萬的獎項」——算出來超過上限的結果直接作廢、重新開一局，直到不超過為止。
@@ -2152,7 +2153,10 @@ function mnCfg(lim) {
   const maxC = Math.max(1, Math.min(99, Math.floor(lim.maxBet / unit + 1e-9)));
   return { unit, maxC, bets: [1, 2, 5, 10].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), maxN: 5, cap: lim.maxPayout,
     // Plinko 一球的押注：每分×1、2、5、10、20、50、100（台幣線 10～1,000 點），不超過一注上限
-    pkBets: [1, 2, 5, 10, 20, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9) };
+    pkBets: [1, 2, 5, 10, 20, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9),
+
+    // 骰寶：籌碼每分×1、5、10、50、100（台幣線 10／50／100／500／1,000 點）；每一門最多一注上限，一局合計最多購買上限
+    sbChips: [1, 5, 10, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), sbArea: lim.maxBet, sbTotal: lim.maxBuy };
 }
 async function mnPct(c, gid) { const t = (await rtpTargets(c.db))[gid]; return t || null; }
 // 小遊戲實際開獎用的水位：後台設的（沒設＝原本）再加本月修正
@@ -2189,6 +2193,7 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const openRound = async () => { const row = await bjRow(c.db, acc.id, gid), st = bjParse(row); return { row, st: st && st.open ? st : null }; };
   if (p === '/mn/auth') {
     const { st } = k === 'mary' ? await openRound() : { st: null };
+    if (k === 'sicbo') return rgsJson(req, { ok: true, balance: acc.balance, game: k, chips: cfg.sbChips, max_area: cfg.sbArea, max_total: cfg.sbTotal, user: acc.username, currency: '點' });
     return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: k === 'plinko' || k === 'pusher' ? cfg.pkBets : cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
   }
   if (p !== '/mn/play' && p !== '/mn/double' && p !== '/mn/take') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
@@ -2277,6 +2282,15 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
     detail = { mn: 'pin', coins, m: d.m, mult: d.win ? d.m : 0 }; result = { engine: ENGINE_VER.mn, mn: 'pin', unit: cfg.unit, coins, m: d.m, red: d.red, win: d.win };
     view = { round: { ...d, coins, pay: payout } };
+  } else if (k === 'sicbo') {
+    // 骰寶：一局押很多門，送出的當下伺服器開三顆骰子、扣款派彩，一局一張注單（骰盅搖晃與翻滾只是畫面，一定落在開出的點數）
+    let B;
+    try { B = sicboBets(b.bets, cfg.unit, cfg.sbArea, cfg.sbTotal); } catch (e) { if (e && e.mn) return rgsErr(req, 'ERR_VAL', e.message, 400); throw e; }
+    stake = B.stake;
+    const d = sicboRoll(E, B.bets, rng, cfg.cap); payout = d.pay; // 超過單局派彩上限的結果機率是 0，不會開出來
+    if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
+    detail = { mn: 'sicbo', dice: d.dice, n: Object.keys(B.bets).length, mult: r2(payout / stake) }; result = { engine: ENGINE_VER.sicbo, mn: 'sicbo', bets: B.bets, dice: d.dice, wins: d.wins };
+    view = { dice: d.dice, pay: payout, wins: d.wins };
   } else if (k === 'pusher') {
     // 一枚一張注單：投下去的當下伺服器開出這一枚的倍數與演出方式（畫面照這個讓檯面掉金幣／元寶／金條），扣款派彩
     const bet = b.bet;

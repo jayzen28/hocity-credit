@@ -206,6 +206,15 @@ for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn
   console.log('cl_claw', out.length);
 }
 
+// 3D 骰寶：引擎是獨立檔（sicbo/engine.js），照抄
+{
+  const src = fs.readFileSync(`${root}/sicbo/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN\)/.test(src) || !/export const AREAS = \{\}/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('sicbo/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/sicbo/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/mn_sicbo.js', out);
+  console.log('mn_sicbo', out.length);
+}
+
 // 雷電 Plinko：引擎是獨立檔（plinko/engine.js），照抄
 {
   const src = fs.readFileSync(`${root}/plinko/engine.js`, 'utf8');
