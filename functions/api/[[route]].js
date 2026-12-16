@@ -1246,7 +1246,7 @@ const LIVE_GAMES = {
   'little-mary': { name: '小瑪莉', cat: 'mini', mn: 'mary' },
   'night-market-pin-ball': { name: '夜市小鋼珠', cat: 'mini', mn: 'pin' },
   'poke-and-win': { name: '戳戳樂', cat: 'mini', mn: 'poke' },
-  'thunder-plinko': { name: 'THUNDER PLINKO', cat: 'mini', mn: 'plinko' },
+  'thunder-plinko': { name: '雷霆彈珠台', cat: 'mini', mn: 'plinko' },
   'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
   'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
   'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
