@@ -8,7 +8,7 @@ html[data-theme=light] .lby { --lb-ink: #1c1f24; --lb-mut: #6b7280; --lb-card: #
 .lby svg { width: 18px; height: 18px; flex: 0 0 auto; }
 
 /* ---- 主打輪播 ---- */
-.lby-hero { position: relative; height: 240px; border-radius: 20px; overflow: hidden; background: #120a0c; isolation: isolate;
+.lby-hero { position: relative; margin-bottom: 8px; height: 240px; border-radius: 20px; overflow: hidden; background: #120a0c; isolation: isolate;
   box-shadow: 0 24px 50px -28px rgba(0,0,0,.8), inset 0 0 0 1px rgba(255,220,150,.12); }
 .hs { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .7s ease, visibility 0s .7s; }
 .hs.on { opacity: 1; visibility: visible; transition: opacity .7s ease; z-index: 1; }
@@ -31,30 +31,33 @@ html[data-theme=light] .lby { --lb-ink: #1c1f24; --lb-mut: #6b7280; --lb-card: #
 .hs.on .hs-card { animation: lbFloat 6s ease-in-out infinite; }
 .hs-card img, .lt-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hs-card .lt-art, .lt-pic .lt-art { inset: auto; left: 50%; bottom: 0; width: auto; height: 92%; max-width: 100%; object-fit: contain; transform: translateX(-50%); }
+/* 全幅 banner：整張圖鋪滿，左邊壓暗放文字 */
+.hs.full { cursor: pointer; }
+.hs-full { position: absolute; inset: 0; background-size: cover; background-position: right 12%; transform-origin: 70% 40%; transform: scale(1.02); transition: transform 6s ease-out; }
+.hs.full.on .hs-full { transform: scale(1.07); }
+.hs.full::after { background: linear-gradient(90deg, rgba(8,4,5,.88) 0%, rgba(8,4,5,.55) 32%, rgba(8,4,5,0) 58%), linear-gradient(0deg, rgba(8,4,5,.45), transparent 35%); }
+.hs.full .hs-txt { right: 50%; }
 .hs-dots { position: absolute; z-index: 3; left: 18px; top: 16px; display: flex; gap: 6px; }
 .hs-dots button { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 99px; background: rgba(255,255,255,.35); cursor: pointer; transition: width .3s, background .3s; }
 .hs-dots button.on { width: 22px; background: #f6d389; }
 @keyframes lbFloat { 0%,100% { transform: translateY(-50%) perspective(900px) rotateY(-14deg) rotateZ(1.5deg); } 50% { transform: translateY(-54%) perspective(900px) rotateY(-10deg) rotateZ(.5deg); } }
 @keyframes lbShine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
 
-/* ---- 額度卡 ---- */
-.lby-wallet { position: relative; display: flex; align-items: center; gap: 14px; margin: 14px 0; padding: 14px 16px; border-radius: 16px; overflow: hidden;
-  background: radial-gradient(140% 140% at 0% 0%, rgba(242,199,107,.16), transparent 55%), linear-gradient(180deg, var(--lb-card2), var(--lb-card));
-  border: 1px solid var(--lb-hair); }
-.lby-wallet::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--lb-gold); }
-.w-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.w-k { font-size: 12px; color: var(--lb-mut); letter-spacing: 1px; }
-.w-v { font-size: 28px; font-weight: 900; line-height: 1.15; letter-spacing: .5px;
+/* ---- 額度（放在分類列右邊，跟著黏在上面；不再單獨佔一整條，避免大片留白） ---- */
+.lby-wallet { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px 0 12px; border-radius: 99px;
+  background: radial-gradient(120% 160% at 0% 0%, rgba(242,199,107,.18), transparent 60%), var(--lb-card2); border: 1px solid rgba(242,199,107,.35); }
+.w-main { display: flex; flex-direction: column; justify-content: center; min-width: 0; line-height: 1.1; }
+.w-k { font-size: 11px; color: var(--lb-mut); letter-spacing: .5px; }
+.w-v { font-size: 16px; font-weight: 900; letter-spacing: .3px; white-space: nowrap;
   background: var(--lb-gold); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 html[data-theme=light] .w-v { background: linear-gradient(180deg, #b07a17, #7a4f00); -webkit-background-clip: text; background-clip: text; }
-.w-sub:empty { display: none; }
-.w-cur { display: flex; flex-direction: column; padding-left: 14px; border-left: 1px solid var(--lb-hair); color: var(--lb-ink); }
-.w-cur b { font-size: 15px; }
-.w-ref { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; cursor: pointer; color: #f2c76b; background: rgba(242,199,107,.1); border: 1px solid var(--lb-hair); }
+.w-sub { display: none; }
+.w-ref { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #f2c76b; background: rgba(242,199,107,.12); border: 1px solid var(--lb-hair); }
+.w-ref svg { width: 16px; height: 16px; }
 html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
 .w-ref.spin svg { animation: lbSpin .6s linear infinite; }
 @keyframes lbSpin { to { transform: rotate(360deg); } }
-.lby-warn { margin: 0 0 12px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--warn); color: var(--warn); background: rgba(224,164,58,.08); font-size: 14px; }
+.lby-warn { margin: 14px 0 0; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--warn); color: var(--warn); background: rgba(224,164,58,.08); font-size: 14px; }
 
 /* ---- 分類列＋搜尋（往下捲會黏在上面） ---- */
 .lby-bar { position: sticky; top: var(--lb-top, 52px); z-index: 4; display: flex; gap: 10px; align-items: center; margin: 0 -14px 6px; padding: 8px 14px;
@@ -67,7 +70,7 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
 .lby-tabs button:hover { color: var(--lb-ink); }
 .lby-tabs button.on { color: #2a1704; background: var(--lb-gold); border-color: transparent; box-shadow: var(--lb-glow); }
 .lby-search { display: none; align-items: center; gap: 8px; margin: 0; padding: 0 12px; height: 38px; border-radius: 99px; background: var(--lb-card); border: 1px solid var(--lb-hair); color: var(--lb-mut); }
-.lby-search input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 14px; width: 160px; color: var(--lb-ink); }
+.lby-search input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 14px; width: 110px; color: var(--lb-ink); }
 .lby-search input:focus { outline: none; }
 .lby-search:focus-within { border-color: #c8902f; }
 
@@ -134,10 +137,15 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
   .hs-go { padding: 8px 14px 8px 11px; font-size: 13px; }
   .hs-card { right: 12px; width: 44%; max-width: none; border-radius: 12px; transform: translateY(-50%); }
   .hs.on .hs-card { animation: none; }
+  .hs.full::after { background: linear-gradient(90deg, rgba(8,4,5,.9) 0%, rgba(8,4,5,.65) 40%, rgba(8,4,5,0) 62%), linear-gradient(0deg, rgba(8,4,5,.45), transparent 35%); }
+  .hs.full .hs-txt p { text-shadow: 0 1px 6px rgba(0,0,0,.9); }
   .hs-dots { left: auto; right: 14px; top: auto; bottom: 10px; }
   .hs-dots button { width: 6px; height: 6px; }
   .hs-dots button.on { width: 16px; }
-  .w-v { font-size: 24px; }
+  .lby-wallet { height: 38px; padding-left: 10px; gap: 6px; }
+  .w-k { font-size: 11px; }
+  .w-v { font-size: 15px; }
+  .w-ref { width: 30px; height: 30px; }
   .lt-cap b { font-size: 13px; }
 }
 /* 電腦版 */
@@ -150,16 +158,20 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
   .hs-go { padding: 13px 26px 13px 20px; font-size: 16px; }
   .hs-card { right: 60px; width: 36%; max-width: 380px; }
   .hs-dots { left: 44px; top: 30px; }
-  .lby-wallet { padding: 16px 22px; }
+  .lby-wallet { height: 44px; padding-left: 16px; }
+  .w-v { font-size: 18px; }
   .lby-bar { margin: 0 -24px 6px; padding: 10px 24px; }
   .lby-search { display: flex; }
   .lby-grid, .lby-sec.as-grid .lby-rail { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
   .lby-rail { grid-auto-columns: calc((100% - 64px) / 5); gap: 16px; margin: 0; padding: 2px 0 8px; scroll-padding-inline: 0; }
   .lby-sec { margin-top: 24px; }
+  /* 只有 3、4 款時卡片放大鋪滿整列，不留右半邊空白 */
+  .lby-sec:not(.as-grid) .lby-rail.few { grid-auto-columns: calc((100% - (max(var(--n), 3) - 1) * 16px) / max(var(--n), 3)); }
 }
 @media (min-width: 1500px) {
   .lby-grid, .lby-sec.as-grid .lby-rail { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .lby-rail { grid-auto-columns: calc((100% - 80px) / 6); }
+  .lby-sec:not(.as-grid) .lby-rail.few { grid-auto-columns: calc((100% - (max(var(--n), 3) - 1) * 16px) / max(var(--n), 3)); }
 }
 @media (prefers-reduced-motion: reduce) { .lby *, .lby *::before, .lby *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 360px) { .hs-txt h2 { font-size: 18px; } .hs-card { width: 42%; } }
