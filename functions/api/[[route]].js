@@ -1230,7 +1230,7 @@ const LIVE_GAMES = {
   'dragon-tiger': { name: '龍虎', cat: 'casino', tb: 'dragontiger' },
   'roulette': { name: '輪盤', cat: 'casino', tb: 'roulette' },
   'fish-prawn-crab': { name: '魚蝦蟹', cat: 'casino', tb: 'fpc' },
-  'sicbo-3d': { name: '3D 骰寶', cat: 'casino', mn: 'sicbo' },
+  'sicbo-3d': { name: '黃金骰寶', cat: 'casino', mn: 'sicbo' },
   // bj＝21 點：伺服器發牌並記住這一局打到哪裡，玩家每個動作都送到 /api/rgs/bj/act（lib/bj-engines.js）
   'blackjack': { name: 'Blackjack 21點', cat: 'casino', bj: 'classic' },
   'free-bet-blackjack': { name: 'Free Bet 21點', cat: 'casino', bj: 'freebet' },
