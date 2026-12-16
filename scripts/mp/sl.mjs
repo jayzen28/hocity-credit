@@ -16,7 +16,7 @@ const errs = [];
 const pa = await mk(); pa.on('pageerror', (e) => errs.push(String(e)));
 await pa.goto(la.url.replace(/^https?:\/\/[^/]+/, BASE));
 await pa.waitForSelector('.tier'); await pa.screenshot({ path: OUT + '/01_pick.png' });
-ok((await pa.textContent('#cover')).includes('系統玩家補位') && (await pa.textContent('#rulesBody')).includes('系統玩家補位'), '規則有系統玩家補位的揭露');
+ok(!(await pa.textContent('#cover')).includes('系統玩家') && (await pa.textContent('#rulesBody')).includes('系統玩家補位'), '選桌畫面不寫系統玩家；規則說明留一行揭露（Jay 12/15 選的）');
 await pa.click('.tier >> nth=0');
 await pa.waitForSelector('.seat.me', { timeout: 10000 });
 ok((await A('/me')).account.balance === 0, '坐下額度整筆上桌（Jay 12/16 不限帶入）');
