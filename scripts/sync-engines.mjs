@@ -214,3 +214,12 @@ for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn
   fs.writeFileSync('lib/engines/mn_plinko.js', out);
   console.log('mn_plinko', out.length);
 }
+
+// 黃金推幣機：引擎是獨立檔（pusher/engine.js），照抄
+{
+  const src = fs.readFileSync(`${root}/pusher/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN\)/.test(src) || !/export const TABLE = \[/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('pusher/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/pusher/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/mn_pusher.js', out);
+  console.log('mn_pusher', out.length);
+}
