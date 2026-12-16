@@ -749,7 +749,7 @@ function viewRtp() {
               <button class="btn" data-rtp="${esc(x.id)}" style="flex:none;width:auto;padding:6px 14px;font-size:13px">儲存</button>
             </span>
           </div>
-          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">原本：${x.modes.map((m) => `${esc(m.name)} ${m.rtp}%`.replace('」 ', '」')).join('、')}。可設定 ${x.min}%～${x.max}%。</div>
+          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">原本：${x.modes.map((m) => `${esc(m.name)} ${m.rtp}%`.replace('」 ', '」')).join('、')}。可設定 ${x.min}%～${x.max}%。${x.month ? `<br>每場停止下注後，參考本月實際 RTP 挑賽果往目標拉（畫面賠率不變）。本月實際：${x.month.rtp == null ? '還沒有人下注' : `${x.month.rtp}%（下注 ${x.month.stake.toLocaleString()}、派彩 ${x.month.payout.toLocaleString()}，台幣計）`}` : ''}</div>
           <div class="rtpmsg" style="font-size:13px;margin-top:2px;color:var(--warn, #e0a030)">${noteId === x.id ? esc(note || '') : ''}</div>
         </div>`).join('')}</div>`;
     box.querySelectorAll('[data-rtp]').forEach((b) => b.onclick = async () => {

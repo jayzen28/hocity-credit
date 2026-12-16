@@ -32,6 +32,7 @@ export function modeName(x) {
   if (d.mn === 'pin') return `投 ${d.coins || 1} 枚`;
   if (d.mn === 'poke') return `戳 ${d.n || 1} 格` + (d.per ? `（每格 ${fmt(d.per)}）` : '');
   if (d.mn === 'sicbo') return `押 ${d.n || 1} 門`;
+  if (d.mn === 'plinko') return `${d.rows} 排・${PK_RISK[d.risk] || ''}風險`;
   if (d.cl === 'grab') return (d.auto ? '自動下爪' : '下爪') + (d.kind && CL_NM[d.kind] ? `：${CL_NM[d.kind]}` : '');
   if (d.cl === 'buy') return (d.free ? '免費保夾模式' : '保夾模式') + `，下爪 ${d.n || 0} 次`;
   if (d.shots) return `射龍門，底注 ${fmt(d.ante)}，射 ${d.shots.length} 手`;
@@ -49,6 +50,7 @@ export function summary(x) {
   if (d.mn === 'pin') return modeName(x) + `，停在 x${d.m}，` + (x.payout > 0 ? '進紅燈格' : '沒進紅燈格');
   if (d.mn === 'poke') return modeName(x) + (d.wins ? `，中 ${d.wins} 格` : '，都沒中');
   if (d.mn === 'sicbo') return modeName(x) + (d.dice ? `，開 ${d.dice.join('、')}（${sbTag(d.dice)}）` : '');
+  if (d.mn === 'plinko') return modeName(x) + `，落在 ×${d.m}`;
   if (d.cl === 'grab') return modeName(x) + (x.payout > 0 ? '，夾中' + (d.hk > 1 ? `（隱藏版 ×${d.hk}）` : '') : '，' + (CL_OUT[d.out] || '沒夾中'));
   if (d.cl === 'buy') return modeName(x) + (d.wins ? `，夾到 ${d.wins} 隻` : x.payout > 0 ? '，沒夾到，送安慰獎' : '，沒夾到');
   if (d.shots) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，平');
@@ -413,6 +415,7 @@ const MARY_NM = { A: '蘋果', O: '橘子', M: '芒果', B: '鈴鐺', W: '西瓜
 const MARY_L = [['O'], ['B'], ['R', 50], ['R'], ['A'], ['A', 3], ['M'], ['W'], ['W', 3], ['L'], ['A'], ['O', 3], ['O'], ['B'], ['7', 3], ['7'], ['A'], ['M', 3], ['M'], ['S'], ['S', 3], ['L'], ['A'], ['B', 3]].map(([s, m]) => (s === 'L' ? null : { s, m: m || MARY_BIG[s], small: !!m }));
 const MARY_EV = { eat: () => '吃燈（這一局沒有派彩）', gift: (r) => `送燈 ×${r.k || r.lights.length}`, sx: () => '小三元（橘子＋芒果＋鈴鐺）', dx: () => '大三元（西瓜＋雙星＋77）', ds: () => '大四喜（四顆蘋果）', train: (r) => `開火車 ${r.n || r.lights.length} 節` };
 const maryLamp = (i) => { const l = MARY_L[i]; return l ? `${l.small ? '小' : ''}${MARY_NM[l.s]} ×${l.m}` : 'LUCKY'; };
+const PK_RISK = { low: '低', mid: '中', high: '高' };
 const POKE_NM = { p0: '銘謝惠顧', p1: '頭獎', p2: '二獎', p3: '三獎', p4: '四獎', p5: '五獎', p6: '六獎', p7: '七獎', p8: '八獎', p9: '九獎' };
 // 骰寶押注區的名稱
 const SB_NM = (id) => { if (id === 'big') return '大'; if (id === 'small') return '小'; if (id === 'odd') return '單'; if (id === 'even') return '雙'; if (id === 'any3') return '任何豹子';
@@ -445,6 +448,12 @@ function mnSteps(r) {
     out.push(`<div class="bstep">按白鈕停燈：倍數 <b>×${r.m}</b>，亮紅燈的是第 ${(r.red || []).map((i) => i + 1).join('、')} 格</div>`);
     out.push(`<div class="bstep">鋼珠${r.win ? '落進紅燈格' : '沒有落進紅燈格'}　${hitTag(r.win ? st * r.m : 0)}</div>`);
     out.push(`<div class="bstep fin">派彩 <b>${fmt(r.win ? st * r.m : 0)}</b> 點</div>`);
+  } else if (r.mn === 'plinko') {
+    const path = r.path || [];
+    out.push(`<div class="bstep hd">押 ${fmt(r.bet)} 點，${r.rows} 排・${PK_RISK[r.risk] || ''}風險</div>`);
+    out.push(`<div class="bstep">珠子路線：${path.map((x) => (x ? '右' : '左')).join(' ')}</div>`);
+    out.push(`<div class="bstep">落在左起第 ${r.k + 1} 格（共 ${r.rows + 1} 格）：<b>×${r.m}</b>　${hitTag(Math.round(r.bet * r.m * 100) / 100)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(Math.round(r.bet * r.m * 100) / 100)}</b> 點</div>`);
   } else {
     const pk = r.picks || []; let sum = 0, wins = 0;
     out.push(`<div class="bstep hd">每格 ${fmt(r.bet)} 點，戳 ${pk.length} 格</div>`);

@@ -13,9 +13,9 @@ import { SC_MODS, scTicket, scWin, scW } from '../../lib/sc-engines.js';
 import { LT } from '../../lib/lt-engines.js';
 import { TB, tbParse, tbPlay } from '../../lib/tb-engines.js';
 import { BJ_VARIANT, bjBad, bjRules, bjK, bjDeal, bjAct, bjAuto, bjPublic, bjResult } from '../../lib/bj-engines.js';
-import { RC_GAME, rcBad, rcSeed, rcPlan, rcTimes, rcLocate, rcStartMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo } from '../../lib/rc-engines.js';
+import { RC_GAME, rcBad, rcPlan, rcTimes, rcLocate, rcStartMs, rcCloseMs, rcEndMs, rcRevealed, rcParse, rcWins, rcInfo, rcKnown, rcSetSeed, rcCandSeed, rcPayouts, rcChoose, rcRhythm, rcCandCount, rcBaseRtp, RC_CTL } from '../../lib/rc-engines.js';
 import { CL, CL_BASE_RTP, clState0, clKindOk, clGrab, clBuyOpen, clBuyGrab, clBuyEnd, clBuyCost } from '../../lib/cl-engines.js';
-import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, sicboBets, sicboRoll } from '../../lib/mn-engines.js';
+import { MN_GAME, MN_BASE, mnEngine, maryBets, marySpin, maryDouble, pinDecide, pokeDraw, pokeHoles, PLINKO_ROWS, PLINKO_RISKS, plinkoDrop, sicboBets, sicboRoll } from '../../lib/mn-engines.js';
 import { RTP_STATS, RTP_MAX, RTP_MIN, RTP_MIN_CLAW, govFor, govDraw, rtpRange } from '../../lib/rtp.js';
 
 export async function onRequest(ctx) {
@@ -922,6 +922,7 @@ async function purgeBatch(env) {
   if (!db) return { purged: 0 };
   const cutoff = now() - keepSec(env);
   let purged = 0, files = 0, more = false;
+  try { await db.prepare('DELETE FROM rc_draw WHERE at < ?').bind((cutoff - 31 * 86400) * 1000).run(); } catch (e) { console.error('rc_draw purge', e); } // 賽事開獎紀錄：比注單多留一個月（算月 RTP 只要本月＋上個月最後 7 天）
   // 注單：id 越小越舊，從最舊的開始看，一筆就知道要不要做
   const nx = await db.prepare('SELECT created_at FROM bets ORDER BY id LIMIT 1').first();
   if (nx && nx.created_at < cutoff) {
@@ -1247,6 +1248,7 @@ const LIVE_GAMES = {
   'little-mary': { name: '小瑪莉', cat: 'mini', mn: 'mary' },
   'night-market-pin-ball': { name: '夜市小鋼珠', cat: 'mini', mn: 'pin' },
   'poke-and-win': { name: '戳戳樂', cat: 'mini', mn: 'poke' },
+  'thunder-plinko': { name: '雷霆彈珠台', cat: 'mini', mn: 'plinko' },
   'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
   'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
   'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
@@ -1260,7 +1262,7 @@ const GAME_IDLE = 3600; // 遊戲開著超過 1 小時沒動作，憑證失效�
 const betGapMs = (env) => (env && env.BET_GAP_MS != null && env.BET_GAP_MS !== '' ? Number(env.BET_GAP_MS) : 250); // 同一個遊戲視窗兩注最少間隔（毫秒）。本機測試用 BET_GAP_MS=0 關掉
 const gsIdle = (gs, t) => t - (gs.last_at || gs.created_at) > GAME_IDLE;
 // 伺服器上這份數學的版本（從官網同步的日期／RTP 版），記在每一筆注單的結果裡
-const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', sicbo: 'sicbo-96-2026-12-16', cl: 'cl-2026-12-11' };
+const ENGINE_VER = { neon: 'neon-2026-12-14', g1: 'g1-94-2026-12-10', g2: 'g2-94-2026-12-10', g3: 'g3-94-2026-12-10', luckylamb: 'luckylamb-94-2026-12-10', catgirls: 'catgirls-94-2026-12-10', dragonpalace: 'dragonpalace-94-2026-12-10', crownfruit: 'crownfruit-2026-12-10', super7: 'super7-2026-12-10', shanghai: 'shanghai-2026-12-10', sc: 'sc-2026-12-10', bingo: 'bingo-2026-12-10', superlotto: 'superlotto-2026-12-10', vnlottery: 'vnlottery-2026-12-10', tb: 'tb-2026-12-11', bj: 'bj-2026-12-11', rc: 'rc-2026-12-11', mn: 'mn-2026-12-11', plinko: 'plinko-96-2026-12-16', sicbo: 'sicbo-96-2026-12-16', cl: '2026-12-11' };
 // 限紅（台幣基準，1 點 = 1 元）。Jay 2026-12-10：一注最高 1,000 點；特殊遊戲（購買免費遊戲）一次最高 10,000 點。
 // 之後做成每個股東可選的盤口時，改成依帳號所在的線讀設定，這裡當預設值。
 // 單局最高派彩 85 萬點（Jay 2026-12-10）：「永遠不會開出超過 85 萬的獎項」——算出來超過上限的結果直接作廢、重新開一局，直到不超過為止。
@@ -1434,18 +1436,23 @@ route('GET', '/game-rtp', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
   RTP_CACHE = null;
-  const t = await rtpTargets(ctx.db);
+  const t = await rtpTargets(ctx.db), rcm = {};
+  for (const id of RC_IDS) { // 賽馬、賽艇、賽車：附上本月實際 RTP（rc_draw，台幣計）
+    const ms = Date.now(), d = new Date(ms + RC_TZ), m0 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - RC_TZ;
+    try { const r = await ctx.db.prepare('SELECT COALESCE(SUM(stake), 0) AS s, COALESCE(SUM(payout), 0) AS p FROM rc_draw WHERE game = ? AND at >= ? AND stake > 0').bind(id, m0).first(); rcm[id] = { stake: r2(r.s), payout: r2(r.p), rtp: r.s > 0 ? Math.round(r.p / r.s * 10000) / 100 : null }; } catch {}
+  }
   return json({ ok: true, max: RTP_MAX, min: RTP_MIN, items: [...Object.keys(RTP_STATS).filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, ...rtpRange(id),
     modes: Object.keys(RTP_STATS[id]).map((m) => ({ mode: m, name: RTP_MODE_NAME(id, m), rtp: Math.round(RTP_STATS[id][m].r * 1000) / 10 })) })),
     ...BJ_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主注', rtp: BJ_BASE_RTP }] })),
     ...MN_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: MN_BASE[MN_GAME[id]] }] })),
+    ...RC_IDS.filter((id) => LIVE_GAMES[id]).map((id) => ({ id, name: LIVE_GAMES[id].name, target: t[id] || null, min: RTP_MIN, max: RTP_MAX, modes: [{ mode: 'base', name: '畫面賠率', rtp: rcBaseRtp(RC_GAME[id]) }], month: rcm[id] || null })),
     ...(LIVE_GAMES[CL_ID] ? [{ id: CL_ID, name: LIVE_GAMES[CL_ID].name, target: t[CL_ID] || null, min: RTP_MIN_CLAW, max: RTP_MAX, modes: [{ mode: 'base', name: '主遊戲', rtp: CL_BASE_RTP }] }] : [])] });
 });
 route('POST', '/game-rtp', async (ctx) => {
   const me = await requireLogin(ctx);
   if (me.level !== LV.BOSS) throw new HttpError('只有大股東可以設定 RTP', 403, 'forbidden');
   const b = await readJson(ctx.request), id = String(b.game_id || '');
-  const isBj = BJ_IDS.includes(id) || MN_IDS.includes(id) || id === CL_ID; // 21 點、小遊戲、娃娃機：直接照目標值開，不用統計表
+  const isBj = BJ_IDS.includes(id) || MN_IDS.includes(id) || RC_IDS.includes(id) || id === CL_ID; // 21 點、小遊戲、賽馬賽艇賽車、娃娃機：直接照目標值開，不用統計表
   if ((!RTP_STATS[id] && !isBj) || !LIVE_GAMES[id]) throw new HttpError('找不到這款遊戲', 404);
   const name = LIVE_GAMES[id].name;
   if (b.target === null || b.target === undefined || b.target === '') { // 清掉＝用遊戲原本的數字
@@ -1915,6 +1922,65 @@ route('POST', '/rc/clock', async (ctx) => {
   await kvSet(ctx.db, 'rc_shift', Math.round(Number(b.shift_ms) || 0)).run();
   return json({ ok: true, now: await rcNow(ctx.env, ctx.db) });
 });
+// ---- 每一場開哪個結果（Jay 2026-12-16）：停止下注後，照這場所有人的下注算出每組候選賽果要派多少，再參考本月實際 RTP 對比目標挑一組（lib/rc-engines.js rcChoose）----
+// 挑好的記在 rc_draw（一場一列，第一個寫進去的算數；同時有兩個請求在挑，大家都改用寫進去的那一組）。金額都換成台幣算（票上的 v＝這條線 1 點多少台幣）。
+// 單場平台淨賠上限：環境變數 RC_RACE_CAP（沒設＝RC_CTL.cap 50 萬台幣）。上線這個功能之前就停止下注的場次照舊（第 0 組）。
+const RC_CAP = (env) => (Number(env && env.RC_RACE_CAP) > 0 ? Number(env.RC_RACE_CAP) : RC_CTL.cap);
+const RC_TZ = 8 * 3600e3, RC_DAY = 864e5;
+let RC_FROM = null;
+async function rcFrom(db, ms) {
+  if (RC_FROM) return RC_FROM;
+  await db.prepare("INSERT OR IGNORE INTO kv (k, v) VALUES ('rc_ctl_from', ?)").bind(String(ms)).run();
+  return (RC_FROM = Number((await db.prepare("SELECT v FROM kv WHERE k = 'rc_ctl_from'").first()).v));
+}
+// 本月（台北時間 1 號起）這款遊戲的下注、派彩、有人下注的場數。1～7 號再加上上個月最後 7 天，比重每天遞減（1 號 7/7、7 號 1/7、8 號起不加）
+async function rcMonth(db, gid, at) {
+  const d = new Date(at + RC_TZ), m0 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - RC_TZ, day = d.getUTCDate();
+  const q = (a, b) => db.prepare('SELECT COALESCE(SUM(stake), 0) AS s, COALESCE(SUM(payout), 0) AS p, COALESCE(SUM(nat), 0) AS t, COUNT(*) AS n FROM rc_draw WHERE game = ? AND at >= ? AND at < ? AND stake > 0').bind(gid, a, b).first();
+  const cur = await q(m0, at), w = day <= 7 ? (8 - day) / 7 : 0;
+  if (!w) return { s: cur.s, p: cur.p, t: cur.t, n: cur.n };
+  const prev = await q(m0 - 7 * RC_DAY, m0);
+  return { s: cur.s + w * prev.s, p: cur.p + w * prev.p, t: cur.t + w * prev.t, n: cur.n + w * prev.n };
+}
+// 讓第 hFrom～hTo 小時裡已經停止下注的場次都決定好結果（照順序：賽馬的準決賽、決賽名單看前面幾場的名次）
+async function rcReady(c, k, gid, ms, hFrom, hTo) {
+  const need = [];
+  for (let h = hFrom; h <= hTo; h++) for (let i = 0; i < 12; i++) if (ms >= rcCloseMs(k, h, i) && !rcKnown(k, h, i)) need.push([h, i]);
+  if (!need.length) return;
+  const rows = (await c.db.prepare('SELECT h, i, seed FROM rc_draw WHERE game = ? AND h BETWEEN ? AND ?').bind(gid, hFrom, hTo).all()).results || [];
+  for (const r of rows) rcSetSeed(k, r.h, r.i, r.seed);
+  const left = need.filter(([h, i]) => !rcKnown(k, h, i));
+  if (!left.length) return;
+  const secret = await rcSecret(c.db), from = await rcFrom(c.db, ms);
+  let open = null, quiet = [];
+  const flush = async () => { if (quiet.length) { await c.db.batch(quiet); quiet = []; } };
+  for (const [h, i] of left) {
+    const at = rcCloseMs(k, h, i), seed0 = await rcCandSeed(k, secret, h, i, 0);
+    if (at < from) { rcSetSeed(k, h, i, seed0); continue; } // 這個功能上線前的場次：照舊
+    if (!open) {
+      open = [];
+      const st = (await c.db.prepare("SELECT state FROM game_state WHERE bet = 0 AND game_id = ? AND state LIKE '{\"open\":1%'").bind(gid).all()).results || [];
+      for (const r of st) for (const x of rcQ(bjParse(r))) open.push(x);
+    }
+    const tickets = open.filter((x) => x.h === h && x.i === i).map((x) => ({ ty: x.ty, sel: x.sel, st: x.st, od: x.od, v: x.v || 1 }));
+    if (!tickets.length) { // 沒人下注：照自然開第 0 組
+      quiet.push(c.db.prepare("INSERT OR IGNORE INTO rc_draw (game, h, i, cand, seed, stake, payout, at, n, why, created_at) VALUES (?, ?, ?, 0, ?, 0, 0, ?, 0, 'nobet', ?)").bind(gid, h, i, seed0, at, now()));
+      rcSetSeed(k, h, i, seed0);
+      if (quiet.length >= 40) await flush();
+      continue;
+    }
+    await flush();
+    const stake = tickets.reduce((a, t) => a + t.st * t.v, 0), n = rcCandCount(rnd01);
+    const { seeds, pays } = await rcPayouts(k, secret, h, i, tickets, n);
+    const M = await rcMonth(c.db, gid, at), target = ((await rtpTargets(c.db))[gid] || rcBaseRtp(k)) / 100;
+    const ch = rcChoose(pays, stake, { target, mStake: M.s, mPay: M.p, mNat: M.t, mRaces: M.n, rnd: rnd01, rhythm: rcRhythm(await rcCandSeed(k, secret, h, -1, 'rhythm')), ctl: { cap: RC_CAP(c.env) } });
+    await c.db.prepare('INSERT OR IGNORE INTO rc_draw (game, h, i, cand, seed, stake, payout, nat, at, n, why, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(gid, h, i, ch.c, seeds[ch.c], Math.round(stake * 100) / 100, Math.round(pays[ch.c] * 100) / 100, Math.round(pays.reduce((a, b) => a + b, 0) / pays.length * 100) / 100, at, n, ch.why, now()).run();
+    const got = await c.db.prepare('SELECT seed FROM rc_draw WHERE game = ? AND h = ? AND i = ?').bind(gid, h, i).first();
+    rcSetSeed(k, h, i, got.seed);
+  }
+  await flush();
+}
 function rcCfg(lim, k) {
   const one = Math.abs(lim.v - 1) < 1e-9, max = Math.floor(lim.maxBet), min = one ? 10 : Math.max(1, Math.ceil(tbCfg(lim).min));
   const chips = one ? (k === 'car' ? [10, 50, 100, 500] : [50, 100, 500, 1000]) : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].filter((x) => x >= min && x <= max).slice(-4);
@@ -1929,7 +1995,8 @@ async function rcSettleMine(c, acc, gid, lg, k, secret, ms) {
     const fin = q.find((x) => ms >= rcEndMs(k, x.h, x.i) - RC_SETTLE_EARLY_MS);
     if (!fin) break;
     const { h, i } = fin, mine = q.filter((x) => x.h === h && x.i === i), rest = q.filter((x) => !(x.h === h && x.i === i));
-    const race = (await rcPlan(k, secret, h)).races[i], r2 = (x) => Math.round(x * 100) / 100;
+    await rcReady(c, k, gid, ms, h, h);
+    const race = rcPlan(k, h).races[i], r2 = (x) => Math.round(x * 100) / 100;
     const tickets = mine.map((x) => ({ id: x.id, ty: x.ty, sel: x.sel, lab: x.lab, st: x.st, od: x.od, t: x.t, w: rcWins(k, race, x.ty, x.sel) ? r2(x.st * x.od) : 0 }));
     const stake = r2(tickets.reduce((a, x) => a + x.st, 0)), payout = r2(tickets.reduce((a, x) => a + x.w, 0));
     const ns = JSON.stringify(rest.length ? { open: 1, q: rest } : { open: 0, q: [] });
@@ -1967,9 +2034,10 @@ async function rcHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   const k = lg.rc, gid = gs.game_id, cfg = rcCfg(lim, k), T = rcTimes(k), secret = await rcSecret(c.db), ms = await rcNow(c.env, c.db);
   const pub = (x) => ({ id: x.id, h: x.h, i: x.i, type: x.ty, sel: x.sel, stake: x.st, odds: x.od, t: x.t });
   if (p === '/rc/auth' || p === '/rc/state') {
-    const settled = await rcSettleMine(c, acc, gid, lg, k, secret, ms);
+    const settled = await rcSettleMine(c, acc, gid, lg, k, secret, ms), hrs = p === '/rc/auth' ? 7 : 1, h1 = Math.floor(ms / 3600e3);
+    await rcReady(c, k, gid, ms, h1 - hrs, h1);
     const q = rcQ(bjParse(await bjRow(c.db, acc.id, gid))), balance = settled.length ? (await c.db.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first()).balance : acc.balance;
-    const out = { ok: true, now: ms, balance, tickets: q.map(pub), settled, seeds: await rcRevealed(k, secret, ms, p === '/rc/auth' ? 7 : 1) };
+    const out = { ok: true, now: ms, balance, tickets: q.map(pub), settled, seeds: rcRevealed(k, ms, hrs) };
     if (p === '/rc/auth') Object.assign(out, { user: acc.username, currency: '點', game: k, min: cfg.min, max: cfg.max, chips: cfg.chips, max_round: cfg.maxRound, max_pay: cfg.maxPay, slot_sec: T.slot, bet_sec: T.bet, run_sec: T.run, close_ms: RC_CLOSE_MS });
     return rgsJson(req, out);
   }
@@ -1985,7 +2053,8 @@ async function rcHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   // 一次可以送很多注（賽車一次選很多格）：全部合規定才一起成立，有一注不行就整批不收
   const list = Array.isArray(b.bets) ? b.bets : [{ type: b.type, sel: b.sel, stake: b.stake, odds: b.odds }];
   if (!list.length || list.length > 60) return rgsErr(req, 'ERR_VAL', '一次最多下 60 注', 400);
-  const race = (await rcPlan(k, secret, h)).races[i];
+  await rcReady(c, k, gid, ms, h, h); // 賽馬的準決賽、決賽名單要看前面幾場的名次
+  const race = rcPlan(k, h).races[i];
   const row = await bjRow(c.db, acc.id, gid), q = rcQ(bjParse(row)), mine = q.filter((x) => x.h === h && x.i === i);
   const onKey = {}; let raceSt = 0, racePay = 0, total = 0;
   for (const x of mine) { onKey[x.key] = (onKey[x.key] || 0) + x.st; raceSt += x.st; racePay += x.st * x.od; }
@@ -2001,7 +2070,7 @@ async function rcHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     const same = onKey[P.key] || 0;
     if ((same + stake) * P.odds > cfg.maxPay + 1e-6) { const left = Math.floor(cfg.maxPay / P.odds - same + 1e-9); return rgsErr(req, 'ERR_VAL', left >= cfg.min ? `「${P.lab}」最多還能押 ${left} 點（單一選項最高派彩 ${cfg.maxPay} 點）` : `「${P.lab}」已經押到上限（單一選項最高派彩 ${cfg.maxPay} 點）`, 400); }
     onKey[P.key] = same + stake; raceSt += stake; racePay += stake * P.odds; total += stake;
-    add.push({ id: 'rc' + k + '-' + randomHex(8), h, i, ty: P.type, sel: P.sel, st: stake, od: P.odds, key: P.key, lab: P.lab, t: now() });
+    add.push({ id: 'rc' + k + '-' + randomHex(8), h, i, ty: P.type, sel: P.sel, st: stake, od: P.odds, key: P.key, lab: P.lab, t: now(), v: lim.v || 1 });
   }
   if (raceSt > cfg.maxRound) { const left = cfg.maxRound - (raceSt - total); return rgsErr(req, 'ERR_VAL', left >= cfg.min ? `一場最多押 ${cfg.maxRound} 點，這一場還能再押 ${left} 點` : `一場最多押 ${cfg.maxRound} 點，這一場已經押滿`, 400); }
   if (racePay > cfg.raceCap + 1e-6 || q.length + add.length > 300) return rgsErr(req, 'ERR_VAL', '這一場可以下注的額度已滿', 400);
@@ -2035,6 +2104,9 @@ function mnCfg(lim) {
   const one = Math.abs(lim.v - 1) < 1e-9, unit = one ? 10 : niceFloor(lim.maxBet / 99); // 每分（每枚）多少點：台幣線 10，其他線照一注上限換
   const maxC = Math.max(1, Math.min(99, Math.floor(lim.maxBet / unit + 1e-9)));
   return { unit, maxC, bets: [1, 2, 5, 10].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), maxN: 5, cap: lim.maxPayout,
+    // Plinko 一球的押注：每分×1、2、5、10、20、50、100（台幣線 10～1,000 點），不超過一注上限
+    pkBets: [1, 2, 5, 10, 20, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9),
+
     // 骰寶：籌碼每分×1、5、10、50、100（台幣線 10／50／100／500／1,000 點）；每一門最多一注上限，一局合計最多購買上限
     sbChips: [1, 5, 10, 50, 100].map((x) => r2(x * unit)).filter((x) => x <= lim.maxBet + 1e-9), sbArea: lim.maxBet, sbTotal: lim.maxBuy };
 }
@@ -2072,7 +2144,7 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
   if (p === '/mn/auth') {
     const { st } = k === 'mary' ? await openRound() : { st: null };
     if (k === 'sicbo') return rgsJson(req, { ok: true, balance: acc.balance, game: k, chips: cfg.sbChips, max_area: cfg.sbArea, max_total: cfg.sbTotal, user: acc.username, currency: '點' });
-    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
+    return rgsJson(req, { ok: true, balance: acc.balance, game: k, unit: cfg.unit, max_c: cfg.maxC, bets: k === 'plinko' ? cfg.pkBets : cfg.bets, max_n: cfg.maxN, round: st ? maryPublic(st) : null, user: acc.username, currency: '點' });
   }
   if (p !== '/mn/play' && p !== '/mn/double' && p !== '/mn/take') return rgsErr(req, 'ERR_VAL', 'unknown endpoint', 404);
   if (p !== '/mn/play' && k !== 'mary') return rgsErr(req, 'ERR_VAL', '這款遊戲沒有這個動作', 400);
@@ -2169,6 +2241,17 @@ async function mnHandle(c, req, p, b, gs, acc, eff, lg, lim) {
     if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
     detail = { mn: 'sicbo', dice: d.dice, n: Object.keys(B.bets).length, mult: r2(payout / stake) }; result = { engine: ENGINE_VER.sicbo, mn: 'sicbo', bets: B.bets, dice: d.dice, wins: d.wins };
     view = { dice: d.dice, pay: payout, wins: d.wins };
+  } else if (k === 'plinko') {
+    // 一球一張注單：送出的當下伺服器開出落在哪一格與路線（畫面照路線播），扣款派彩
+    const bet = b.bet, rows = b.rows, risk = b.risk;
+    if (typeof bet !== 'number' || !cfg.pkBets.some((x) => Math.abs(x - bet) < 1e-9)) return rgsErr(req, 'ERR_VAL', '沒有這個押注金額', 400);
+    if (!PLINKO_ROWS.includes(rows)) return rgsErr(req, 'ERR_VAL', '排數要在 8～16 排', 400);
+    if (!PLINKO_RISKS.includes(risk)) return rgsErr(req, 'ERR_VAL', '風險只能選低、中、高', 400);
+    stake = bet;
+    let d, redrawn = 0; do { d = plinkoDrop(E, rows, risk, rng); payout = r2(bet * d.m); } while (payout > cfg.cap && ++redrawn < 200); // 超過單局派彩上限的結果不會出現
+    if (payout > cfg.cap) return rgsErr(req, 'ERR_GLE', '系統忙碌，請再試一次', 400);
+    detail = { mn: 'plinko', rows, risk, m: d.m, mult: d.m }; result = { engine: ENGINE_VER.plinko, mn: 'plinko', bet, rows, risk, k: d.k, m: d.m, path: d.path };
+    view = { k: d.k, m: d.m, path: d.path, pay: payout };
   } else {
     const bet = b.bet, n = b.n === undefined ? 1 : b.n;
     if (typeof bet !== 'number' || !cfg.bets.some((x) => Math.abs(x - bet) < 1e-9)) return rgsErr(req, 'ERR_VAL', '沒有這個押注金額', 400);

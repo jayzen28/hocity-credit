@@ -548,6 +548,13 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   }
   if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });
 }
+// 賽馬、賽艇、賽車依本月 RTP 挑賽果（2026-12-16）：後台 RTP 清單看得到本月實際 RTP、可以設 75～98
+{
+  const li = await bossOk('/game-rtp'), it = li.items.filter((x) => ['dope-derby', 'dope-boat', 'dope-racing'].includes(x.id));
+  ok(it.length === 3 && it.every((x) => x.min === 75 && x.max === 98 && x.month && x.month.stake > 0 && x.modes[0].name === '畫面賠率'), '賽馬賽艇賽車在後台 RTP 清單、有本月實際 RTP', it);
+  const s1 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 92 }), s2 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 98.5 }), s3 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: null });
+  ok(s1.ok && s1.target === 92 && !s2.ok && s3.ok, '賽馬 RTP 可設 92、98.5 被拒、可清掉', { s1, s2, s3 });
+}
 // 小遊戲：小瑪莉（押水果、有中先掛著贏分，可比倍或收分，一局一張注單）、夜市小鋼珠（按白鈕當下開）、戳戳樂（每格獨立開，連戳是一張注單）
 {
   await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測小遊戲' });
@@ -623,6 +630,19 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
     ok(L.ok && au.j.game === 'sicbo' && au.j.chips.join() === '10,50,100,500,1000' && au.j.max_area === 1000 && au.j.max_total === 10000 && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 40 && bd.result.mn === 'sicbo' && bd.result.dice.join() === list[0].detail.dice.join(),
       '3D 骰寶：籌碼 10～1,000、每門最多 1,000、一局最多 10,000；開 40 局額度與注單都對，重送不會多扣', why || { e: e.map((x) => x.j.error), au: au.j, bal: await bal(), exp, n: list.length });
   }
+  { // 雷電 Plinko：一球一張注單；路線一定落在開出的那一格
+    const { PAY } = await import('../lib/engines/mn_plinko.js');
+    const gid = 'thunder-plinko', L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/mn/auth', S), b0 = await bal();
+    const e = [await rgs('/mn/play', { ...S, bet: 30, rows: 16, risk: 'mid' }), await rgs('/mn/play', { ...S, bet: 10, rows: 17, risk: 'mid' }), await rgs('/mn/play', { ...S, bet: 10, rows: 12, risk: 'max' }), await rgs('/mn/play', { ...S, bet: '10', rows: 12, risk: 'low' }), await rgs('/mn/double', { ...S, pick: 'big' })];
+    let exp = b0, good = true, why = null;
+    for (let i = 0; i < 45; i++) { const bet = [10, 20, 50, 100, 1000][i % 5], rows = 8 + (i % 9), risk = ['low', 'mid', 'high'][i % 3], id = rid(), z = await rgs('/mn/play', { ...S, bet, rows, risk, rid: id }); if (!z.j.ok) { good = false; why = z.j; break; }
+      const pay = r2(bet * PAY[rows][risk][z.j.k]); exp = r2(exp - bet + pay);
+      if (z.j.m !== PAY[rows][risk][z.j.k] || z.j.pay !== pay || z.j.balance !== exp || z.j.path.length !== rows || z.j.path.reduce((a, x) => a + x, 0) !== z.j.k) { good = false; why = why || { z: z.j, exp, pay }; }
+      if (i % 9 === 0 && JSON.stringify((await rgs('/mn/play', { ...S, bet, rows, risk, rid: id })).j) !== JSON.stringify(z.j)) { good = false; why = why || 'replay'; } }
+    const list = await mine(gid), bd = (await ag('/bet/' + list[0].id)).bet;
+    ok(L.ok && au.j.game === 'plinko' && au.j.bets.join() === '10,20,50,100,200,500,1000' && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 45 && bd.result.mn === 'plinko' && bd.result.path.length === bd.result.rows && list[0].detail.m === bd.result.m,
+      'Plinko：押注 10～1,000 點、8～16 排、三種風險；投 45 球額度與注單都對，路線落在開出的格子，重送不會多扣', why || { e: e.map((x) => x.j.error), bets: au.j.bets, bal: await bal(), exp, n: list.length });
+  }
 }
 // 夢幻娃娃機：一般下爪一爪一張注單；保夾（付費、免費）先扣住、結束才派彩，一場一張；獎池、關卡、連續沒中都在伺服器
 {
@@ -660,7 +680,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const all = await mine(gid), by = Object.fromEntries(all.map((x) => [x.round_id, x])), badBuy = buys.filter(([id, st, pay]) => !by[id] || by[id].stake !== st || by[id].payout !== pay || by[id].detail.cl !== 'buy');
   ok(all.length === rows + buys.length && !badBuy.length && r2(b0 - all.reduce((a, x) => a + x.stake, 0) + all.reduce((a, x) => a + x.payout, 0)) === (await bal()), `娃娃機：注單 ${all.length} 張（一爪一張、一場保夾一張），下注與派彩合計跟額度變化一致`, { n: all.length, rows, buys: buys.length, badBuy });
 }
-{ const lg = (await ag('/lobby')).games, n = lg.filter((x) => x.live && !x.id.startsWith('mp-')).length; ok(n === 36, '大廳有 36 款單人遊戲可以玩（多人遊戲看股東代號另外開）', { n, ids: lg.filter((x) => !x.live).map((x) => x.id) }); }
+{ const lg = (await ag('/lobby')).games, n = lg.filter((x) => x.live && !x.id.startsWith('mp-')).length; ok(n === 37, '大廳有 37 款單人遊戲可以玩（多人遊戲看股東代號另外開）', { n, ids: lg.filter((x) => !x.live).map((x) => x.id) }); }
 
 
 // 遊戲開關（維護）
@@ -668,7 +688,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 39 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋38 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 40 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋39 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
@@ -710,7 +730,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 25 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：25 款（含 21 點 3 款、小遊戲 3 款、骰寶、娃娃機）、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
+  ok(li.ok && li.max === 98 && li.min === 75 && li.items.filter((x) => !x.month).length === 26 && li.items.filter((x) => !x.month).every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：賽馬賽艇賽車以外 26 款（含 21 點 3 款、小遊戲 4 款、骰寶、娃娃機）、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
   ok((await set('neon-city', 98.1)).code === 'rtp_max' && (await set('neon-city', 99)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 98% 一律拒絕');
   ok((await set('neon-city', 74.9)).code === 'rtp_range' && (await set('dreamy-claw', 79.9)).code === 'rtp_range', '低於 75%（娃娃機 80%）拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
