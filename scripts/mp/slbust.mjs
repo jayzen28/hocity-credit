@@ -117,7 +117,8 @@ if (run(3)) {
   const G = await mkUser('g3', 1600), H = await mkUser('h3', 3000);
   const bg = await bot(G, 'G', minBet, 2), bh = await bot(H, 'H', passAll, 2);
   await until(() => mine(bg) && bg.S.hand, 10000);
-  const before = mine(bg).chips; const r = await ge(`/account/${G.id}/credit`, { amount: 2000, memo: '測試補額度' });
+  bg.strat = passAll; await sleep(300); const before = mine(bg).chips; // 補額度後不再押，免得輸掉看不出有補上
+  const r = await ge(`/account/${G.id}/credit`, { amount: 2000, memo: '測試補額度' });
   ok(r.ok, '上線給 G 2000', r);
   const got = await until(() => mine(bg) && mine(bg).chips > before + 1500, 120000);
   ok(got, '新額度自動帶上桌（不用離桌重進）', { seen: bg.chipsSeen.slice(-5), n: bg.chipsSeen.length, phase: bg.S && bg.S.phase });
