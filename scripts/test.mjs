@@ -548,6 +548,13 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   }
   if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });
 }
+// 賽馬、賽艇、賽車依本月 RTP 挑賽果（2026-12-16）：後台 RTP 清單看得到本月實際 RTP、可以設 75～98
+{
+  const li = await bossOk('/game-rtp'), it = li.items.filter((x) => ['dope-derby', 'dope-boat', 'dope-racing'].includes(x.id));
+  ok(it.length === 3 && it.every((x) => x.min === 75 && x.max === 98 && x.month && x.month.stake > 0 && x.modes[0].name === '畫面賠率'), '賽馬賽艇賽車在後台 RTP 清單、有本月實際 RTP', it);
+  const s1 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 92 }), s2 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 98.5 }), s3 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: null });
+  ok(s1.ok && s1.target === 92 && !s2.ok && s3.ok, '賽馬 RTP 可設 92、98.5 被拒、可清掉', { s1, s2, s3 });
+}
 // 小遊戲：小瑪莉（押水果、有中先掛著贏分，可比倍或收分，一局一張注單）、夜市小鋼珠（按白鈕當下開）、戳戳樂（每格獨立開，連戳是一張注單）
 {
   await ge('/account/' + agId + '/credit', { amount: 20000, memo: '測小遊戲' });
@@ -722,7 +729,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 26 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：26 款（含 21 點 3 款、小遊戲 5 款、娃娃機）、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
+  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 29 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && 'month' in x && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：29 款（含 21 點 3 款、小遊戲 5 款、賽馬賽艇賽車 3 款、娃娃機），每款都有本月實際 RTP、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
   ok((await set('neon-city', 98.1)).code === 'rtp_max' && (await set('neon-city', 99)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 98% 一律拒絕');
   ok((await set('neon-city', 74.9)).code === 'rtp_range' && (await set('dreamy-claw', 79.9)).code === 'rtp_range', '低於 75%（娃娃機 80%）拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');

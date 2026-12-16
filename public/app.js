@@ -737,7 +737,7 @@ function viewRtp() {
   const load = async (note, noteId) => {
     let d; try { d = await api('/game-rtp'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     box.innerHTML = `<h3 style="margin:0 0 4px">遊戲 RTP</h3>
-      <div class="muted" style="font-size:13px;line-height:1.5">RTP＝長期下來回給玩家的比例。空白＝用遊戲原本的數字；填了就把這款的主遊戲和購買免費遊戲都調到這個數字。可設定範圍 ${d.min}%～${d.max}%（寫死在系統裡，後台改不了；娃娃機最低 80%）。大約 10 秒內生效，只影響之後的每一注。</div>
+      <div class="muted" style="font-size:13px;line-height:1.5">RTP＝長期下來回給玩家的比例。空白＝用遊戲原本的數字；填了就把這款的主遊戲和購買免費遊戲都調到這個數字。可設定範圍 ${d.min}%～${d.max}%（寫死在系統裡，後台改不了；娃娃機最低 80%）。大約 10 秒內生效，只影響之後的每一注。系統會參考每款遊戲本月的實際 RTP，自動往目標拉（沒設＝往遊戲原本的數字拉），讓每個月都不會偏太多。</div>
       <div style="margin-top:10px">${d.items.map((x) => `
         <div class="rtprow" data-rtp-row="${esc(x.id)}" style="padding:10px 0;border-top:1px solid var(--line, rgba(128,128,128,.25))">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -749,7 +749,7 @@ function viewRtp() {
               <button class="btn" data-rtp="${esc(x.id)}" style="flex:none;width:auto;padding:6px 14px;font-size:13px">儲存</button>
             </span>
           </div>
-          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">原本：${x.modes.map((m) => `${esc(m.name)} ${m.rtp}%`.replace('」 ', '」')).join('、')}。可設定 ${x.min}%～${x.max}%。</div>
+          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">原本：${x.modes.map((m) => `${esc(m.name)} ${m.rtp}%`.replace('」 ', '」')).join('、')}。可設定 ${x.min}%～${x.max}%。<br>本月實際：${x.month && x.month.rtp != null ? `${x.month.rtp}%（下注 ${x.month.stake.toLocaleString()}、派彩 ${x.month.payout.toLocaleString()}，台幣計）` : '本月還沒有人玩'}</div>
           <div class="rtpmsg" style="font-size:13px;margin-top:2px;color:var(--warn, #e0a030)">${noteId === x.id ? esc(note || '') : ''}</div>
         </div>`).join('')}</div>`;
     box.querySelectorAll('[data-rtp]').forEach((b) => b.onclick = async () => {
