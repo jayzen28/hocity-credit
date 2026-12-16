@@ -3,12 +3,13 @@
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // 主打輪播：有在大廳裡的才會出現，順序照這裡
+const lineHtml = t => String(t).split('，').map((x, i, a) => `<span class="hs-ln">${esc(x)}${i < a.length - 1 ? '，' : ''}</span>`).join('');
 const HERO = [
-  { id: 'neon-city', eyebrow: '老虎機 · 最新', line: '霓虹街頭火拼，連鎖消除一路翻倍', banner: '/banners/neon.jpg', pos: 'right 0%' },
-  { id: 'mp-shelongmen', eyebrow: '多人連線 · 真人同桌', line: '同桌比膽量，押中間、贏底池', banner: '/banners/sl.jpg' }, // banner：全幅橫圖（主體放右邊、左邊暗給文字）；pos：電腦版上下裁切的位置
-  { id: 'fortune-gods-vault', eyebrow: '老虎機 · 熱門', line: '財神開庫，金元寶一路疊上去', banner: '/banners/fgv.jpg', pos: 'right 55%' },
-  { id: 'night-market-tycoon', eyebrow: '老虎機 · 熱門', line: '夜市老闆請客，攤攤都有獎', banner: '/banners/nmt.jpg' },
-  { id: 'dope-derby', eyebrow: '賽馬 · 每場即時開跑', line: '押你看好的那匹，終點前都還有機會', banner: '/banners/derby.jpg' },
+  { id: 'neon-city', eyebrow: '老虎機 · 最新', line: '搶劫金庫不用冒險，最高 10,000 倍贏翻天', banner: '/banners/neon.jpg', pos: 'right 0%' },
+  { id: 'mp-shelongmen', eyebrow: '多人連線 · 真人同桌', line: '真人同桌比膽量，射進龍門整池清', banner: '/banners/sl.jpg' }, // banner：全幅橫圖（主體放右邊、左邊暗給文字）；pos：電腦版上下裁切的位置
+  { id: 'fortune-gods-vault', eyebrow: '老虎機 · 熱門', line: '財神親手開金庫，一轉就能變大富', banner: '/banners/fgv.jpg', pos: 'right 55%' },
+  { id: 'night-market-tycoon', eyebrow: '老虎機 · 熱門', line: '珍奶雞排連環消，倍數越滾越逍遙', banner: '/banners/nmt.jpg' },
+  { id: 'dope-derby', eyebrow: '賽馬 · 每場即時開跑', line: '24 小時正宗港式賽馬，馬經推薦 × 冷門 500 高倍', banner: '/banners/derby.jpg' },
 ];
 const RECENT_KEY = 'hcc_recent';
 const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } };
@@ -63,11 +64,11 @@ export function lobbyHtml(d, { fmt, money }) {
     ${heroes.length ? `<div class="lby-hero" id="lbyHero">
       ${heroes.map((h, i) => { const g = byId[h.id]; return h.banner ? `<div class="hs full${i === 0 ? ' on' : ''}" data-i="${i}" data-game="${esc(g.id)}">
         <div class="hs-full" style="background-image:url('${esc(h.banner)}')${h.pos ? `;background-position:${esc(h.pos)}` : ''}"></div>
-        <div class="hs-txt"><span class="hs-eye">${esc(h.eyebrow)}</span><h2>${esc(g.name)}</h2><p>${esc(h.line)}</p>
+        <div class="hs-txt"><span class="hs-eye">${esc(h.eyebrow)}</span><h2>${esc(g.name)}</h2><p>${lineHtml(h.line)}</p>
           <button class="hs-go" data-game="${esc(g.id)}">${icon('play')}立即開玩</button></div>
       </div>` : `<div class="hs${i === 0 ? ' on' : ''}" data-i="${i}">
         <div class="hs-bg" style="background-image:url('${esc(g.tile)}')"></div>
-        <div class="hs-txt"><span class="hs-eye">${esc(h.eyebrow)}</span><h2>${esc(g.name)}</h2><p>${esc(h.line)}</p>
+        <div class="hs-txt"><span class="hs-eye">${esc(h.eyebrow)}</span><h2>${esc(g.name)}</h2><p>${lineHtml(h.line)}</p>
           <button class="hs-go" data-game="${esc(g.id)}">${icon('play')}立即開玩</button></div>
         <div class="hs-card" data-game="${esc(g.id)}" style="background-color:${esc(g.color || '#1a1015')}">${imgs(g)}</div>
       </div>`; }).join('')}

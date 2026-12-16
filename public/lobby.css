@@ -176,3 +176,4 @@ html[data-theme=light] .w-ref { color: #9a6a12; background: #fbf4e4; }
 }
 @media (prefers-reduced-motion: reduce) { .lby *, .lby *::before, .lby *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 360px) { .hs-txt h2 { font-size: 18px; } .hs-card { width: 42%; } }
+.hs-ln{display:inline-block;white-space:nowrap}
