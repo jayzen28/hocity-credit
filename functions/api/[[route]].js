@@ -1256,7 +1256,7 @@ const LIVE_GAMES = {
   'golden-lucky-lamb': { name: '金喜羊羊', cat: 'slot', ds: 'luckylamb' },
   'hot-cat-girls': { name: '火辣貓娘', cat: 'slot', ds: 'catgirls' },
   'dragon-palace-treasure': { name: '龍宮寶藏', cat: 'slot', ds: 'dragonpalace' },
-  'gummie-party': { name: 'Gummie Party', cat: 'slot', ds: 'gummie' },
+  'gummie-party': { name: '軟糖派對', cat: 'slot', ds: 'gummie' },
 };
 const RGS_MONEY = 1e6;
 // 老虎機押注級距（Jay 2026-12-10 給的一般老虎機級距），三款共用；最高受 LIMITS.maxBet 限制

@@ -327,7 +327,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
 }
 // Gummie Party：7×7 三消連鎖、免費遊戲倍數格；只有一種購買（100 倍）；round.ev 給遊戲頁重跑出一樣的盤面
 {
-  const gid = 'gummie-party', gname = 'Gummie Party', L = await ag('/game/launch', { game_id: gid });
+  const gid = 'gummie-party', gname = '軟糖派對', L = await ag('/game/launch', { game_id: gid });
   ok(L.ok && /op_url=.*rgs%2Fds/.test(L.url) && L.name === gname, gname + '：可以進遊戲', L);
   const au = await rgs('/ds/auth', { sessionID: L.token });
   ok(au.j.ok && au.j.bets.length === 17 && au.j.max_buy === 10000, gname + '：級距與購買上限', au.j);
