@@ -36,7 +36,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 #pot .lbl{font-size:max(15px,calc(var(--u)*2.2));color:var(--mute)}
 #pot .amt{font:800 max(17px,calc(var(--u)*3.2)) var(--num);color:var(--gold2);text-shadow:0 0 8px rgba(233,196,106,.45)}
 #pot:before{content:"";width:calc(var(--u)*3.4);height:calc(var(--u)*3.4);border-radius:50%;background:var(--chipG);box-shadow:0 1px 2px #000}
-#board{position:absolute;left:50%;top:var(--boardY);transform:translate(-50%,-50%);display:flex;gap:calc(var(--cw)*.08);z-index:5}
+#board{position:absolute;left:50%;width:max-content;top:var(--boardY);transform:translate(-50%,-50%);display:flex;gap:calc(var(--cw)*.08);z-index:5}
 #board .slot{width:var(--cw);height:calc(var(--cw)*1.4);border-radius:calc(var(--cw)*.1);border:1px dashed rgba(233,196,106,.18)}
 #board .row2{position:absolute;left:0;top:calc(var(--cw)*1.52);display:flex;gap:calc(var(--cw)*.08)}
 /* 撲克牌（自繪向量，任何解析度都清楚） */
@@ -69,7 +69,7 @@ body.four .card.d .f{color:#1c5fd6} body.four .card.c .f{color:#11804a}
 .seat.turn .ring{opacity:1}
 .seat .ring circle{fill:none;stroke-width:5;stroke-linecap:round}
 .seat .ring .tr{stroke:rgba(0,0,0,.5)}
-.seat .plate{position:absolute;left:50%;top:calc(var(--av)*.36);transform:translateX(-50%);min-width:calc(var(--av)*1.55);padding:calc(var(--u)*.35) calc(var(--u)*1.2);border-radius:calc(var(--u)*1.2);text-align:center;white-space:nowrap;
+.seat .plate{position:absolute;left:calc(50% + var(--plx,0px));top:calc(var(--av)*.36);transform:translateX(-50%);min-width:calc(var(--av)*1.55);padding:calc(var(--u)*.35) calc(var(--u)*1.2);border-radius:calc(var(--u)*1.2);text-align:center;white-space:nowrap;
   background:linear-gradient(#1d1519f2,#0b0709f2);border:1px solid rgba(233,196,106,.55);box-shadow:0 2px 6px rgba(0,0,0,.6)}
 .seat .nm{display:block;font-size:max(15px,calc(var(--u)*2));line-height:1.15;max-width:calc(var(--av)*2);overflow:hidden;text-overflow:ellipsis;color:#e9e0cc}
 .seat .stk{display:block;font:800 max(15px,calc(var(--u)*2.3))/1.15 var(--num);color:var(--gold2)}
@@ -79,7 +79,7 @@ body.four .card.d .f{color:#1c5fd6} body.four .card.c .f{color:#11804a}
 .seat.turn .av{box-shadow:0 0 0 calc(var(--av)*.045) #20140a,0 0 0 calc(var(--av)*.075) var(--gold2),0 0 calc(var(--av)*.4) rgba(255,220,120,.8)}
 .seat.winner .av{animation:winPulse 1s ease-in-out infinite}
 @keyframes winPulse{50%{box-shadow:0 0 0 calc(var(--av)*.045) #20140a,0 0 0 calc(var(--av)*.09) #fff2c0,0 0 calc(var(--av)*.8) rgba(255,215,90,1)}}
-.seat .tag{position:absolute;left:50%;top:calc(var(--av)*-.86);transform:translateX(-50%) scale(.6);opacity:0;padding:calc(var(--u)*.3) calc(var(--u)*1.3);border-radius:99px;font-size:max(15px,calc(var(--u)*2));font-weight:800;white-space:nowrap;transition:.25s cubic-bezier(.2,1.6,.4,1);background:#333;color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.6)}
+.seat .tag{position:absolute;left:calc(50% + var(--tgx,0px));top:calc(var(--av)*-1.12);transform:translateX(-50%) scale(.6);opacity:0;padding:calc(var(--u)*.3) calc(var(--u)*1.3);border-radius:99px;font-size:max(15px,calc(var(--u)*2));font-weight:800;white-space:nowrap;transition:.25s cubic-bezier(.2,1.6,.4,1);background:#333;color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.6)}
 .seat .tag.on{opacity:1;transform:translateX(-50%) scale(1)}
 .tag.fold{background:#4a4448!important;color:#cfc6c8!important}.tag.check{background:#2f6b4c!important}.tag.call{background:#1f5fa8!important}.tag.raise,.tag.bet{background:#c27b12!important}.tag.allin{background:linear-gradient(#ff5a5a,#b0102a)!important;animation:allinTag .6s ease-in-out infinite alternate}
 @keyframes allinTag{to{box-shadow:0 0 14px #ff4a5a}}
@@ -322,3 +322,6 @@ body.land .seat.r0 .tag{left:auto;right:calc(var(--av)*-.5);transform-origin:rig
 .seat.r0 .cd{left:calc(var(--av)*-.85);top:calc(var(--av)*.1)}
 body.land #bankB{flex-direction:row;align-items:baseline;gap:8px;padding:5px 12px}
 #bankB.mini small{display:none}
+#extraB{width:max-content}#extraB .btn2{white-space:nowrap}
+.seat.r0 .tag{top:calc(var(--av)*-.86)}
+body:not(.land) .seat.r0 .tag{left:auto;right:calc(var(--av)*.75);top:calc(var(--av)*-.32);transform-origin:right center;transform:scale(.6)}body:not(.land) .seat.r0 .tag.on{transform:none}

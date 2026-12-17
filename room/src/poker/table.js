@@ -172,7 +172,7 @@ export class PokerTable extends DurableObject {
     if (m.t === 'show' && s.h && s.h.done && s.phase === 'show') { const p = this.handSeat(i); if (p && !p.folded) { s.h.showCards = { ...(s.h.showCards || {}), [p.sid]: true }; await this.after(); } return; }
     if (m.t === 'rabbit' && s.h && s.h.done && !s.h.shown && s.phase === 'show' && !s.rabbit) {
       const h = s.h; const bd = h.board.slice(); const dk = h.deck.slice(); while (bd.length < 5) { dk.shift(); bd.push(dk.shift()); }
-      s.rabbit = { by: i, board: bd }; h.board = bd; await this.after(); return;
+      s.rabbit = { by: i, board: bd }; h.board = bd; if (s.phaseEnd < Date.now() + 3500) await this.arm(Date.now() + 3500); await this.after(); return; // 給大家 3.5 秒看清楚
     }
     if (m.t === 'hist') { return this.send(ws, { t: 'hist', list: s.hist.map((x) => this.histView(x, a.acc)) }); }
     if (m.t === 'leave') { await this.leave(i, ws); return; }
