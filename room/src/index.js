@@ -4,6 +4,8 @@
 // 帳的規則（Jay 2026-12-15）：真人之間的輸贏直接轉給贏家；抽水＝玩家輸的錢、照占成分；AI＝大股東（莊家），跟 AI 的輸贏照占成分。
 import { DurableObject } from 'cloudflare:workers';
 import { HILO } from './games/hilo.js';
+import { PokerTable, PokerLobby } from './poker/table.js';
+export { PokerTable, PokerLobby };
 import { SL, SIDES, shuffled, postKind, pairSides, lossMult, betRange, judge, aiDecide, settleSide, POST_ONLY, canAfford, splitRefund } from './games/shelongmen.js';
 
 const GAMES = { hilo: HILO, sl: SL };
@@ -36,6 +38,18 @@ export default {
     if (url.pathname === '/health') return json({ ok: true });
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET', 'access-control-allow-headers': '*' };
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+    // 德撲試玩版（訪客進場、試玩幣）：/poker/ws?acc=…&table=…、/poker/tables、/poker/stats
+    if (url.pathname.startsWith('/poker/')) {
+      const lobby = env.PKLOBBY.get(env.PKLOBBY.idFromName('main'));
+      if (url.pathname === '/poker/tables') return new Response(await (await lobby.fetch('https://lobby/list')).text(), { headers: { 'content-type': 'application/json', ...cors } });
+      if (url.pathname === '/poker/stats') return new Response(await (await lobby.fetch('https://lobby/stats')).text(), { headers: { 'content-type': 'application/json', ...cors } });
+      if (url.pathname !== '/poker/ws' || request.headers.get('upgrade') !== 'websocket') return new Response('not found', { status: 404 });
+      let table = String(url.searchParams.get('table') || '');
+      if (!/^pk-\d{1,3}$/.test(table)) table = (await (await lobby.fetch('https://lobby/pick', { method: 'POST', body: '{}' })).json()).table;
+      const stub = env.PKTABLE.get(env.PKTABLE.idFromName(table));
+      const u = new URL('https://table/ws'); u.searchParams.set('acc', url.searchParams.get('acc') || ''); u.searchParams.set('name', table);
+      return stub.fetch(new Request(u, { headers: request.headers }));
+    }
     if (url.pathname !== '/ws' && url.pathname !== '/tables') return new Response('not found', { status: 404 });
     if (url.pathname === '/ws' && request.headers.get('upgrade') !== 'websocket') return new Response('websocket only', { status: 426 });
     const id = await verifyTicket(env, url.searchParams.get('ticket'));

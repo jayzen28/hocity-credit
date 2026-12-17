@@ -21,3 +21,16 @@ class_name = "Lobby"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Table", "Lobby"]
+
+# 德撲試玩版（2026-12-17）
+[[durable_objects.bindings]]
+name = "PKTABLE"
+class_name = "PokerTable"
+
+[[durable_objects.bindings]]
+name = "PKLOBBY"
+class_name = "PokerLobby"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PokerTable", "PokerLobby"]
