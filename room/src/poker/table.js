@@ -6,7 +6,8 @@ import { newHand, legal, act, runOut, shuffle, equity, evalHand, handCat, HAND_N
 
 export const PK = {
   sb: 100, bb: 200, buyin: 20000, maxSeats: 8, rakePct: 5, rakeCap: 600,
-  actMs: 15000, bankSec: 30, bankAdd: 5, // 每步 15 秒；時間銀行 30 秒，每 10 手補 5 秒（最多 30）
+  actMs: 15000, bankSec: 30, bankAdd: 5, bankStep: 15, // 按「延長」一次從時間銀行拿 15 秒
+  // 每步 15 秒；時間銀行 30 秒，每 10 手補 5 秒（最多 30）
   nextMs: 3500, ritMs: 6000, insMs: 8000, streetMs: 1400, showMs: 5500, foldShowMs: 2500,
   botWaitMs: 10000, botTarget: 4, awayKickMs: 120000, sitOutKickMs: 600000,
   tips: [200, 1000, 2000], // 小費：1／5／10 個大盲
@@ -72,7 +73,7 @@ export class PokerTable extends DurableObject {
       t: 'state', now: Date.now(), seq: s.seq, phase: s.phase, phaseEnd: s.phaseEnd, handNo: s.handNo,
       cfg: { sb: PK.sb, bb: PK.bb, buyin: PK.buyin, rakePct: PK.rakePct, rakeCap: PK.rakeCap, tips: PK.tips, actMs: PK.actMs },
       seats, my, btn: s.btnSeat, sbSeat: h ? s.map[h.sbI] : -1, bbSeat: h ? s.map[h.bbI] : -1,
-      cur: h && !h.done && h.cur >= 0 ? s.map[h.cur] : -1, deadline: s.phase === 'act' ? s.phaseEnd : 0,
+      cur: h && !h.done && h.cur >= 0 ? s.map[h.cur] : -1, deadline: s.phase === 'act' ? s.phaseEnd : 0, turnAt: s.phase === 'act' ? s.turnAt || 0 : 0,
       board: h ? this.boardNow() : [], board2: h && h.boards && h.boards.length > 1 ? this.boardNow(1) : null,
       pot: h ? h.ps.reduce((a, p) => a + p.contrib - p.bet, 0) : 0, potTotal: h ? h.ps.reduce((a, p) => a + p.contrib, 0) : 0,
       legal: L, bank: me ? me.bank : 0, usingBank: !!(h && s.usingBank && s.map[h.cur] === my),
@@ -132,8 +133,14 @@ export class PokerTable extends DurableObject {
       const p = h.ps[h.cur], before = p.contrib;
       const err = act(h, p.sid, { type: m.a, to: m.to });
       if (err) return this.send(ws, { t: 'note', msg: err });
+      if (s.usingBank && me.bankFrom) me.bank = Math.max(0, me.bank - Math.ceil((Date.now() - me.bankFrom) / 1000)); // 用了多少時間銀行就扣多少
       me.idle = 0; this.afterAct(p, m.a, before);
       await this.after(); return;
+    }
+    if (m.t === 'bank') { // 輪到自己時按「延長」：從時間銀行拿最多 15 秒加到這一步
+      const h = s.h; if (!h || s.phase !== 'act' || s.map[h.cur] !== i || s.usingBank || !(me.bank > 0)) return;
+      const add = Math.min(PK.bankStep, me.bank); me.bank -= add; s.phaseEnd += add * 1000;
+      await this.arm(s.phaseEnd); await this.save(); this.broadcast(); return;
     }
     if (m.t === 'pre') { me.pre = ['fold', 'check', 'call', 'any'].includes(m.k) ? m.k : null; me.preAt = s.h ? s.h.curBet : 0; return; } // 預先動作（只存在伺服器，不廣播）
     if (m.t === 'profile') { me.name = clean(m.name, 12) || me.name; me.av = clean(m.av, 8) || me.av; a.name = me.name; a.av = me.av; ws.serializeAttachment(a); await this.after(); return; }
