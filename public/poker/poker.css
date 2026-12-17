@@ -287,3 +287,12 @@ body.land #emoS .chats{margin-top:calc(var(--u)*1)}
 #chatF{position:sticky;bottom:calc(var(--u)*-2.4);background:linear-gradient(transparent,#0e0a0d 30%);padding-top:6px}
 .seat.vacant>*{display:none!important}
 body.land #myEq{padding:2px calc(var(--u)*1.4) 5px;display:none}body.land #myEq.on{display:inline-flex;align-items:baseline;gap:6px}body.land #myEq small{display:inline}body.land #myEq b{display:inline;font-size:max(20px,calc(var(--u)*3))}
+#chatBox{flex:1;min-width:0;min-height:max(40px,calc(var(--u)*6.4));max-height:calc(var(--u)*9);display:flex;flex-direction:column;justify-content:center;padding:calc(var(--u)*.6) calc(var(--u)*1.6);border-radius:calc(var(--u)*1.6);background:rgba(0,0,0,.45);border:1px solid rgba(233,196,106,.28);font-size:max(15px,calc(var(--u)*2));line-height:1.3;color:#f3ead6;opacity:.8;transition:opacity .3s,background .3s;overflow:hidden;cursor:pointer}
+#chatBox.hot{opacity:1;background:rgba(0,0,0,.62)}
+#chatBox .ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chatBox b{color:var(--gold2);font-weight:700}#chatBox .me b{color:#9dd6ff}
+#chatBox .ph{color:rgba(243,234,214,.6)}
+#chatBar{position:absolute;left:calc(var(--u)*2);right:calc(var(--u)*2);bottom:calc(env(safe-area-inset-bottom) + var(--u)*16 + 4px);z-index:18;display:flex;align-items:flex-end;gap:calc(var(--u)*1)}
+#chatBar #emoB{position:static;flex:none}
+body.land #chatBar{right:auto;width:min(34%,calc(var(--u)*70));bottom:calc(env(safe-area-inset-bottom) + var(--u)*2.4)}
+

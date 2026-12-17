@@ -60,7 +60,7 @@ function layout() {
   const u = land ? Math.min(h / 100, w / 178) : Math.min(w / 100, h / 160);
   let cx, cy, rx, ry;
   if (land) { cx = w / 2; cy = h * 0.5; rx = Math.min(w * 0.36, h * 0.92); ry = h * 0.31; }
-  else { cx = w / 2; cy = h * 0.47; rx = w * 0.41; ry = Math.min(h * 0.315, w * 0.8); }
+  else { cx = w / 2; const sh = h < 740; cy = h * (sh ? 0.455 : 0.47); rx = w * 0.41; ry = Math.min(h * (sh ? 0.295 : 0.315), w * 0.8); } // 矮螢幕（如 iPhone SE）牌桌往上收，讓出底部聊天框
   const av = u * (land ? 9.4 : 11.4);
   L = { w, h, u, land, cx, cy, rx, ry, av };
   const st = stage.style, px = (v) => v + 'px';
@@ -77,7 +77,7 @@ function layout() {
   st.setProperty('--myY', px(land ? me.y - av * 0.1 : me.y - av * 1.35));
   { const myY = land ? me.y - av * 0.1 : me.y - av * 1.35, ch = u * (land ? 11.5 : 15.5) * 1.4; st.setProperty('--myInfoY', px(myY - ch / 2 - u * (land ? 0.6 : 1.2))); }
   $('#myInfo').style.left = land ? px(me.x - av * 2.15) : '50%'; if (land) { $('#myCards') && ($('#myCards').style.left = px(me.x - av * 2.15)); } else if ($('#myCards')) $('#myCards').style.left = '50%';
-  buildSeats(); if (G.s) render(G.s, true);
+  buildSeats(); if (G.s) render(G.s, true); if (typeof renderChatBox === 'function') renderChatBox();
 }
 function seatPos(r) { const a = (ANG[r] * Math.PI) / 180; return { x: L.cx + L.rx * Math.cos(a), y: L.cy + L.ry * Math.sin(a) }; }
 const rel = (i) => { const my = G.s && G.s.my >= 0 ? G.s.my : 0; return (i - my + 8) % 8; };
@@ -439,6 +439,7 @@ function banner(t, sub, red, huge) {
 function avCenter(i) { const el = seatEls[i]; return el ? center($('.av', el)) : { x: L.cx, y: L.cy }; }
 function showEmo(from, k) {
   if (!EMOS.includes(k)) return; const p = avCenter(from);
+  { const x = G.s && G.s.seats[from]; chatLog.push({ n: x ? x.name : '', k, me: G.s && from === G.s.my }); if (chatLog.length > 30) chatLog.shift(); renderChatLog(); }
   const el = document.createElement('div'); el.className = 'fly emo'; el.textContent = k; el.style.fontSize = L.av * 0.95 + 'px'; $('#fx').appendChild(el);
   const w = el.offsetWidth, h = el.offsetHeight, x = p.x - w / 2, y = p.y - h / 2;
   el.animate([{ transform: `translate(${x}px,${y}px) scale(.2)`, opacity: 0 }, { transform: `translate(${x}px,${y}px) scale(1.3)`, opacity: 1, offset: 0.15 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.28 }, { transform: `translate(${x}px,${y - L.av * 0.12}px) scale(1.06)`, opacity: 1, offset: 0.55 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.85 }, { transform: `translate(${x}px,${y}px) scale(.6)`, opacity: 0 }], { duration: 2400, easing: 'ease-out' }).onfinish = () => el.remove();
@@ -449,9 +450,21 @@ function showChat(from, k) {
   k = String(k || '').trim(); if (!k) return; const x = G.s && G.s.seats[from];
   chatLog.push({ n: x ? x.name : '', k, me: G.s && from === G.s.my }); if (chatLog.length > 30) chatLog.shift(); renderChatLog();
   const p = avCenter(from); const el = document.createElement('div'); el.className = 'bubble'; el.textContent = k;
-  el.style.left = p.x + 'px'; el.style.top = p.y - L.av * 0.55 + 'px'; $('#fx').appendChild(el); setTimeout(() => el.remove(), 4200); S.pop();
+  let bx = p.x, by = p.y - L.av * 0.55;
+  if (G.s && from === G.s.my) { const mi = $('#myInfo').getBoundingClientRect(), mc = $('#myCards'); const top = Math.min(mi.height ? mi.top : 1e9, mc ? mc.getBoundingClientRect().top : 1e9); if (top < 1e9) { by = top - 6; bx = mc ? mc.getBoundingClientRect().left + mc.getBoundingClientRect().width / 2 : bx; } } // 自己的訊息放在手牌和勝率上面，不蓋住牌
+  el.style.left = bx + 'px'; el.style.top = by + 'px'; $('#fx').appendChild(el); setTimeout(() => el.remove(), 4200); S.pop();
 }
-function renderChatLog() { const b = $('#chatLog'); if (!b) return; b.innerHTML = chatLog.map((c) => `<div class="${c.me ? 'me' : ''}"><b></b><span></span></div>`).join(''); [...b.children].forEach((d, i) => { d.firstChild.textContent = chatLog[i].n + '：'; d.lastChild.textContent = chatLog[i].k; }); b.scrollTop = b.scrollHeight; }
+// 桌面常駐聊天框：最近幾則訊息（直式 2 則、橫式 4 則），點一下打開聊天面板直接打字
+let chatHi = 0;
+function renderChatBox(fresh) {
+  const b = $('#chatBox'); if (!b) return; const n = !document.body.classList.contains('land') && innerHeight < 740 ? 1 : 2;
+  const list = chatLog.slice(-n);
+  if (!list.length) { b.innerHTML = '<div class="ph">點這裡聊天…</div>'; return; }
+  b.innerHTML = list.map(() => '<div class="ln"><b></b><span></span></div>').join('');
+  [...b.children].forEach((d, i) => { d.firstChild.textContent = list[i].n + '：'; d.lastChild.textContent = list[i].k; d.classList.toggle('me', !!list[i].me); });
+  if (fresh) { b.classList.add('hot'); clearTimeout(chatHi); chatHi = setTimeout(() => b.classList.remove('hot'), 6000); }
+}
+function renderChatLog() { renderChatBox(true); const b = $('#chatLog'); if (!b) return; b.innerHTML = chatLog.map((c) => `<div class="${c.me ? 'me' : ''}"><b></b><span></span></div>`).join(''); [...b.children].forEach((d, i) => { d.firstChild.textContent = chatLog[i].n + '：'; d.lastChild.textContent = chatLog[i].k; }); b.scrollTop = b.scrollHeight; }
 function flyDrink(from, to, k) {
   const d = DRINKS.find((x) => x[0] === k); if (!d) return;
   const a = avCenter(from), b = avCenter(to);
@@ -508,6 +521,7 @@ $('#emoB').onclick = () => {
   el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { send({ t: 'chat', k: b.dataset.c }); closeSheets(); });
   openSheet('emoS');
 };
+$('#chatBox').onclick = () => { $('#emoB').click(); setTimeout(() => { const i = $('#chatIn'); if (i) i.focus(); }, 280); };
 function openPlayer(i) {
   const s = G.s; if (!s) return; const x = s.seats[i]; if (!x) return;
   const el = $('#pS');
