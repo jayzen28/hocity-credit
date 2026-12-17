@@ -76,7 +76,7 @@ function layout() {
   const me = seatPos(0);
   { // 自己的手牌放在頭像右上方、稍微壓到頭像（跟主流德撲 App 一樣），勝率徽章在牌的正上方
     const mcw = u * (land ? 11.5 : 15.5), ch = mcw * 1.4, gw = mcw * 2.06;
-    const myY = land ? me.y - av * 0.12 - ch / 2 : me.y - av * 1.35, cx2 = land ? Math.min(me.x + av * 0.58 + gw / 2, w - gw / 2 - u * 2) : w / 2; // 直式右邊有別的座位，手牌維持在頭像正上方
+    const myY = land ? me.y - av * 0.12 - ch / 2 : me.y - av * 1.5, cx2 = land ? Math.min(me.x + av * 0.58 + gw / 2, w - gw / 2 - u * 2) : w / 2; // 直式右邊有別的座位，手牌維持在頭像正上方（牌底留在頭像上緣之上，不蓋臉）
     st.setProperty('--myY', px(myY)); st.setProperty('--myInfoY', px(myY - ch / 2 - u * (land ? 0.6 : 1.2)));
     $('#myInfo').style.left = px(cx2); if ($('#myCards')) $('#myCards').style.left = px(cx2);
   }
@@ -124,7 +124,10 @@ function placeSeats() {
     st.setProperty('--bx', dx * bf + 'px'); st.setProperty('--by', dy * bf + (r === 0 ? -L.av * 0.25 : 0) + 'px');
     const nx = -dy / d, ny = dx / d; // 垂直方向：按鈕放在下注旁邊
     st.setProperty('--dbx', dx * 0.24 + nx * L.av * 0.6 + 'px'); st.setProperty('--dby', dy * 0.24 + ny * L.av * 0.6 + 'px');
-    if (r === 0 && L.land) { st.setProperty('--bx', -L.av * 1.35 + 'px'); st.setProperty('--by', -L.av * 0.75 + 'px'); st.setProperty('--dbx', -L.av * 1.05 + 'px'); st.setProperty('--dby', L.av * 0.6 + 'px'); } // 橫式手牌在右上，自己的下注和莊家鈕移到左上
+    if (L.land && dy > 0 && Math.abs(dx) < L.av) { st.setProperty('--bx', L.av * 1.75 + 'px'); st.setProperty('--by', L.av * 0.75 + 'px'); } // 橫式正上方座位離桌心太近：籌碼放名牌右邊，不被名牌壓住
+    const tw = L.av * 1.3; st.setProperty('--tgx', Math.max(0, tw - p.x) - Math.max(0, p.x + tw - L.w) + 'px'); const pw = L.av * 1.3; st.setProperty('--plx', Math.max(0, pw - p.x) - Math.max(0, p.x + pw - L.w) + 'px'); // 靠螢幕邊的座位，動作標籤往內推，不被切掉
+    if (r === 0 && !L.land) { st.setProperty('--bx', L.av * 1.75 + 'px'); st.setProperty('--by', L.av * 0.25 + 'px'); st.setProperty('--dbx', L.av * 1.0 + 'px'); st.setProperty('--dby', -L.av * 0.4 + 'px'); } // 直式自己的下注放頭像右邊，不被勝率和手牌蓋住
+    if (r === 0 && L.land) { st.setProperty('--bx', -L.av * 1.4 + 'px'); st.setProperty('--by', -L.av * 1.55 + 'px'); st.setProperty('--dbx', -L.av * 1.05 + 'px'); st.setProperty('--dby', L.av * 0.6 + 'px'); } // 橫式手牌在右上，自己的下注和莊家鈕移到左上
     const hcw = L.u * (L.land ? 4.6 : 5.4); st.setProperty('--hcw', hcw + 'px');
     const side = dx >= 0 ? 1 : -1;
     st.setProperty('--hcx', (side > 0 || Math.abs(dx) < 10 ? L.av * 0.12 : -L.av * 0.12 - hcw * 1.55) + 'px');
