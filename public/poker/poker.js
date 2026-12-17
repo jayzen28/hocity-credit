@@ -76,7 +76,7 @@ function layout() {
   const me = seatPos(0);
   { // 自己的手牌放在頭像右上方、稍微壓到頭像（跟主流德撲 App 一樣），勝率徽章在牌的正上方
     const mcw = u * (land ? 11.5 : 15.5), ch = mcw * 1.4, gw = mcw * 2.06;
-    const myY = land ? me.y - av * 0.12 - ch / 2 : me.y - av * 1.35, cx2 = land ? Math.min(me.x + av * 0.22 + gw / 2, w - gw / 2 - u * 2) : w / 2; // 直式右邊有別的座位，手牌維持在頭像正上方
+    const myY = land ? me.y - av * 0.12 - ch / 2 : me.y - av * 1.35, cx2 = land ? Math.min(me.x + av * 0.58 + gw / 2, w - gw / 2 - u * 2) : w / 2; // 直式右邊有別的座位，手牌維持在頭像正上方
     st.setProperty('--myY', px(myY)); st.setProperty('--myInfoY', px(myY - ch / 2 - u * (land ? 0.6 : 1.2)));
     $('#myInfo').style.left = px(cx2); if ($('#myCards')) $('#myCards').style.left = px(cx2);
   }
@@ -124,7 +124,7 @@ function placeSeats() {
     st.setProperty('--bx', dx * bf + 'px'); st.setProperty('--by', dy * bf + (r === 0 ? -L.av * 0.25 : 0) + 'px');
     const nx = -dy / d, ny = dx / d; // 垂直方向：按鈕放在下注旁邊
     st.setProperty('--dbx', dx * 0.24 + nx * L.av * 0.6 + 'px'); st.setProperty('--dby', dy * 0.24 + ny * L.av * 0.6 + 'px');
-    if (r === 0 && L.land) { st.setProperty('--bx', -L.av * 1.35 + 'px'); st.setProperty('--by', -L.av * 0.75 + 'px'); st.setProperty('--dbx', -L.av * 0.95 + 'px'); st.setProperty('--dby', L.av * 0.2 + 'px'); } // 橫式手牌在右上，自己的下注和莊家鈕移到左上
+    if (r === 0 && L.land) { st.setProperty('--bx', -L.av * 1.35 + 'px'); st.setProperty('--by', -L.av * 0.75 + 'px'); st.setProperty('--dbx', -L.av * 1.05 + 'px'); st.setProperty('--dby', L.av * 0.6 + 'px'); } // 橫式手牌在右上，自己的下注和莊家鈕移到左上
     const hcw = L.u * (L.land ? 4.6 : 5.4); st.setProperty('--hcw', hcw + 'px');
     const side = dx >= 0 ? 1 : -1;
     st.setProperty('--hcx', (side > 0 || Math.abs(dx) < 10 ? L.av * 0.12 : -L.av * 0.12 - hcw * 1.55) + 'px');
@@ -357,7 +357,16 @@ function renderBank(s) {
   const b = $('#bankB'); if (!b) return;
   const on = s && s.bank > 0 && !s.usingBank; b.classList.toggle('on', !!on);
   if (on) { const t = `延長 +${Math.min(15, s.bank)} 秒<small>時間銀行 ${s.bank} 秒</small>`; if (b.dataset.h !== t) { b.innerHTML = t; b.dataset.h = t; } }
-  if (on && L) { if (L.land) { b.style.left = 'auto'; b.style.right = L.u * 2 + 'px'; b.style.top = 'auto'; b.style.bottom = `calc(env(safe-area-inset-bottom) + ${L.u * 13.5}px)`; b.style.transform = 'none'; } else { const me = seatPos(0); b.style.right = 'auto'; b.style.bottom = 'auto'; b.style.left = me.x - L.av * 0.95 + 'px'; b.style.top = me.y + L.av * 0.95 + 'px'; b.style.transform = 'translate(-100%,-50%)'; } }
+  if (on && L) {
+    const mc = $('#myCards'), r = mc && mc.getBoundingClientRect(), ae = $('#acts'), a = { top: ae.offsetTop, left: ae.offsetLeft }; // 用排版位置，操作鈕滑入動畫中也準
+    b.style.transform = 'none'; b.style.right = 'auto'; b.style.bottom = 'auto';
+    const bh = b.offsetHeight || 40, bw = b.offsetWidth || 150;
+    if (L.land && r && r.width) { // 延長鈕放在自己手牌下面（Jay 指定）；放不下（手機橫式會撞到操作鈕）才放到操作鈕上方
+      const x = r.left, y = r.bottom + 6;
+      if (y + bh < a.top - 4 || x + bw < a.left - 4) { b.classList.remove('mini'); b.style.left = x + 'px'; b.style.top = y + 'px'; }
+      else { b.classList.add('mini'); b.style.left = 'auto'; b.style.top = 'auto'; b.style.right = L.u * 2 + 'px'; b.style.bottom = `calc(env(safe-area-inset-bottom) + ${L.u * 13.5}px)`; }
+    } else { const me = seatPos(0); b.style.left = me.x - L.av * 0.95 + 'px'; b.style.top = me.y + L.av * 0.95 + 'px'; b.style.transform = 'translate(-100%,-50%)'; }
+  }
 }
 $('#bankB').onclick = () => { send({ t: 'bank' }); $('#bankB').classList.remove('on'); S.pop(); };
 function onAct(a) {
