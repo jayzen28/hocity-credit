@@ -16,7 +16,7 @@ const S7 = { C: '荔枝', O: '橘子', M: '橄欖', B: '鈴鐺', W: '西瓜', Y:
 const SHN = ['10', 'J', 'Q', 'K', '香檳', '摺扇', '懷錶', '留聲機', '密電', 'WILD', '鑰匙', '警報'], SH_SC = ['舞廳', '貴賓包廂', '保險庫'], SH_MULT = [5, 8, 15];
 const DP_JP = ['MINI', 'MINOR', 'MAJOR', 'GRAND'];
 const MODE = { base: '主遊戲', buy5: '購買免費遊戲 5★', buy6: '購買免費遊戲 6★' };
-const BUY_NAME = { 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'],
+const BUY_NAME = { 'gummie-party': ['購買免費遊戲'], 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'],
   'shanghai-nights': ['潛入行動', '直攻保險庫'],
   'eye-of-horus': ['荷魯斯之眼', '神諭寶珠', '法老寶藏'], 'golden-lucky-lamb': ['羊寶寶報喜', '羊圈滿滿', '三羊開泰'], 'hot-cat-girls': ['貓娘派對', '雙倍變身', '貓后寵愛'], 'dragon-palace-treasure': ['龍宮尋寶', '珍珠滿倉', '龍王賜寶'] };
 
@@ -238,7 +238,25 @@ function shSteps(round, bet) {
   out.push(`<div class="bstep fin">本局派彩 <b>${fmt(cents / 100)}</b> 點</div>`);
   return out.join('');
 }
-const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps };
+// Gummie Party：每一轉的起始盤面（7×7）、連鎖幾輪、贏分；免費遊戲另列（倍數格在遊戲畫面看得到，這裡只列結果）
+const GUM = ['藍色軟糖', '荷包蛋軟糖', '蘋果軟糖', '愛心軟糖', '甜甜圈軟糖', '小熊軟糖', '彩虹棒棒糖'];
+function gumSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0, k = 0;
+  const encs = [].concat(round.ev && round.ev.b ? [round.ev.b] : [], round.ev && round.ev.f ? round.ev.f : []);
+  const cell = (v) => img(`gummie/assets/${v === 6 ? 'sc' : 'c' + v}.webp`, GUM[v] || '');
+  for (const sp of round.spins || []) {
+    const e = encs[k++] || '', g = [];
+    for (let c = 0; c < 7; c++) { g.push([]); for (let r = 0; r < 7; r++) g[c].push(+e[c * 7 + r]); }
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    if (e.length >= 49) out.push(board(g, cell));
+    if (sp.win > 0) out.push(`<div class="bstep">連鎖消除 ${sp.n} 輪</div>`);
+    if (sp.scat >= 3) out.push(`<div class="bstep">彩虹棒棒糖 ${sp.scat} 個${sp.type === 'free' ? `，免費遊戲 +${sp.add || 5} 次` : '，進入免費遊戲'}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+  }
+  if (round.capped) out.push('<div class="bstep">已達最高 10,000 倍</div>');
+  return out;
+}
+const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps, 'gummie-party': gumSteps };
 
 // ---- 彩票（刮刮樂）：一次購買一張注單，裡面每一張票各寫一段。u＝這款的獎金單位（票上的數字 × u ＝ 點數） ----
 const MJ = (k) => (/^[mps]\d$/.test(k) ? k[1] + { m: '萬', p: '筒', s: '條' }[k[0]] : { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' }[k] || k);

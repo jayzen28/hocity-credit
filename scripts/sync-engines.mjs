@@ -232,3 +232,12 @@ for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn
   fs.writeFileSync('lib/engines/mn_pusher.js', out);
   console.log('mn_pusher', out.length);
 }
+
+// Gummie Party 三消老虎機：引擎是獨立檔（gummie/engine.js），照抄，再補上信用盤要的 BUYS／ENGINE（固定用 96% 版，後台 RTP 用重開調）
+{
+  const src = fs.readFileSync(`${root}/gummie/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN, opts = \{\}\)/.test(src) || !/export const BUY_COST = 100;/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('gummie/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/gummie/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}\n// ---- 信用盤 ----\nexport const ENGINE = { M: make(BASE_RTP) };\nexport const BUYS = [{ x: BUY_COST, name: '免費遊戲' }];\n`;
+  fs.writeFileSync('lib/engines/gummie.js', out);
+  console.log('gummie', out.length);
+}
