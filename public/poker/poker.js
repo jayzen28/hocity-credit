@@ -4,7 +4,7 @@ const qs = new URLSearchParams(location.search);
 const WS = qs.get('ws') || (/^(localhost|127\.)/.test(location.hostname) ? 'ws://localhost:8787' : 'wss://hocity-room.westucom.workers.dev');
 // 頭像：p01–p16 德撲新做的真人頭像（放前面），a01–a16 射龍門角色頭像
 const AVS = [...Array.from({ length: 16 }, (_, i) => 'p' + String(i + 1).padStart(2, '0')), ...Array.from({ length: 16 }, (_, i) => 'a' + String(i + 1).padStart(2, '0'))];
-const avUrl = (k) => { k = AVS.includes(k) ? k : 'p01'; return k[0] === 'p' ? `av/${k}.webp` : `/mp/av/${k}.webp`; };
+const avUrl = (k) => { k = AVS.includes(k) ? k : 'p01'; return `av/${k}.webp`; };
 const RK = '23456789TJQKA', SU = ['c', 'd', 'h', 's'], SG = { c: '♣', d: '♦', h: '♥', s: '♠' };
 const ACT = { fold: '棄牌', check: '過牌', call: '跟注', raise: '加注', bet: '下注', allin: '全下', sb: '小盲', bb: '大盲', straddle: '抓頭' };
 const EMOS = ['😀', '😂', '😎', '😭', '😡', '😱', '🤔', '😏', '👍', '👏', '🙏', '🔥'];
@@ -562,7 +562,7 @@ function coverInit() {
   };
   if (qs.has('auto')) $('#enterB').click();
 }
-$('#backB').onclick = () => { try { window.close(); } catch {} setTimeout(() => { location.href = '/'; }, 150); };
+$('#backB').onclick = () => { if (window.parent !== window) { window.parent.postMessage('dopeslot-close', '*'); return; } try { window.close(); } catch {} setTimeout(() => { if (history.length > 1) history.back(); else location.href = '/'; }, 150); };
 $('#fsB').onclick = () => { const d = document, de = d.documentElement; if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else (de.requestFullscreen || de.webkitRequestFullscreen)?.call(de); };
 addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(layout, 80); });
 layout();
