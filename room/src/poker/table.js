@@ -140,8 +140,11 @@ export class PokerTable extends DurableObject {
     if (m.t === 'emo' || m.t === 'drink' || m.t === 'chat') {
       const now = Date.now(); if (now - (me.emoAt || 0) < 1200) return; me.emoAt = now;
       if (m.t === 'drink' && (!DRINKS.includes(m.k) || !s.seats[m.to])) return;
-      if (typeof m.k !== 'string' || m.k.length > 12) return;
-      this.all({ t: m.t, from: i, to: m.to ?? -1, k: m.k }); return;
+      if (typeof m.k !== 'string') return;
+      let k = m.k;
+      if (m.t === 'chat') { k = k.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40); if (!k) return; } // 打字聊天：最多 40 字
+      else if (k.length > 12) return;
+      this.all({ t: m.t, from: i, to: m.to ?? -1, k }); return;
     }
     if (m.t === 'tip') {
       const amt = PK.tips.includes(Number(m.amt)) ? Number(m.amt) : 0;

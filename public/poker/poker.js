@@ -1,4 +1,5 @@
 // 德州撲克試玩版前端：連 hocity-room 的 /poker/ws，畫牌桌、動畫、音效。伺服器決定一切，前端只負責顯示與送動作。
+import { evalHand } from './engine.js';
 const $ = (s, el = document) => el.querySelector(s);
 const qs = new URLSearchParams(location.search);
 const WS = qs.get('ws') || (/^(localhost|127\.)/.test(location.hostname) ? 'ws://localhost:8787' : 'wss://hocity-room.westucom.workers.dev');
@@ -15,7 +16,7 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const store = { get: (k, d) => { try { const v = localStorage.getItem('pk_' + k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('pk_' + k, JSON.stringify(v)); } catch {} } };
 let acc = store.get('acc', ''); if (!acc) { acc = 'g' + Math.random().toString(36).slice(2, 12); store.set('acc', acc); }
 const prof = { name: store.get('name', ''), av: store.get('av', AVS[Math.floor(Math.random() * 16)]) };
-const opts = { snd: store.get('snd', true), vib: store.get('vib', true), four: store.get('four', false) };
+const opts = { snd: store.get('snd', true), vib: store.get('vib', true), four: store.get('four', false), eqOn: store.get('eqOn', true) };
 document.body.classList.toggle('four', opts.four);
 
 // ---------------- 音效（WebAudio 即時合成，不用下載） ----------------
@@ -74,8 +75,8 @@ function layout() {
   st.setProperty('--printY', land ? '62%' : '60%');
   const me = seatPos(0);
   st.setProperty('--myY', px(land ? me.y - av * 0.1 : me.y - av * 1.35));
-  st.setProperty('--myInfoY', px(land ? me.y - av * 1.2 : me.y - av * 2.35));
-  if (land) { $('#myCards') && ($('#myCards').style.left = px(me.x + av * 2.15)); } else if ($('#myCards')) $('#myCards').style.left = '50%';
+  { const myY = land ? me.y - av * 0.1 : me.y - av * 1.35, ch = u * (land ? 11.5 : 15.5) * 1.4; st.setProperty('--myInfoY', px(myY - ch / 2 - u * 5.2)); }
+  $('#myInfo').style.left = land ? px(me.x + av * 2.15) : '50%'; if (land) { $('#myCards') && ($('#myCards').style.left = px(me.x + av * 2.15)); } else if ($('#myCards')) $('#myCards').style.left = '50%';
   buildSeats(); if (G.s) render(G.s, true);
 }
 function seatPos(r) { const a = (ANG[r] * Math.PI) / 180; return { x: L.cx + L.rx * Math.cos(a), y: L.cy + L.ry * Math.sin(a) }; }
@@ -276,6 +277,31 @@ function renderMine(s, prev) {
   if (s.result && s.result.shown && me && s.result.hands[s.my]) { const best = s.result.hands[s.my][0].best; box.querySelectorAll('.card').forEach((ce) => ce.classList.toggle('win', !!s.result.won[s.my] && best.includes(+ce.dataset.c))); }
   const mh = $('#myHand'); const txt = s.result && s.result.hands && s.result.hands[s.my] ? s.result.hands[s.my][0].name : s.myHand;
   mh.classList.toggle('on', !!(txt && me && me.inHand && !me.folded)); mh.textContent = txt || '';
+  myEquity(s);
+}
+// 我的勝率：用我的兩張牌＋公共牌，對還在牌局裡的對手（隨機牌）模擬 1,500 次。只在我的畫面算，不經伺服器。
+let eqKey = '';
+function myEquity(s, force) {
+  const el = $('#myEq'); const me = s.my >= 0 ? s.seats[s.my] : null;
+  const opp = s.seats.filter((x, i) => x && i !== s.my && x.inHand && !x.folded).length;
+  const ok = opts.eqOn && me && me.inHand && !me.folded && me.cards && me.cards[0] >= 0 && opp > 0 && !s.result && !s.eq;
+  if (!ok) { el.classList.remove('on'); eqKey = ''; return; }
+  const key = me.cards.join() + '|' + s.board.join() + '|' + opp;
+  if (key === eqKey && !force) return; eqKey = key;
+  const known = [...me.cards, ...s.board], deck = [];
+  for (let c = 0; c < 52; c++) if (!known.includes(c)) deck.push(c);
+  const N = 1500, need = 5 - s.board.length; let win = 0;
+  for (let n = 0; n < N; n++) {
+    const take = need + opp * 2;
+    for (let k = 0; k < take; k++) { const j = k + Math.floor(Math.random() * (deck.length - k)); const t = deck[k]; deck[k] = deck[j]; deck[j] = t; }
+    const board = s.board.concat(deck.slice(0, need));
+    const mine = evalHand(me.cards.concat(board)); let best = 0, ties = 0, lose = false;
+    for (let o = 0; o < opp; o++) { const v = evalHand([deck[need + o * 2], deck[need + o * 2 + 1], ...board]); if (v > mine) { lose = true; break; } if (v === mine) ties++; }
+    if (!lose) win += 1 / (ties + 1);
+  }
+  const pct = win / N * 100;
+  el.textContent = '勝率 ' + (pct >= 99.95 ? '100' : pct.toFixed(1)) + '%';
+  el.classList.toggle('hi', pct >= 50); el.classList.add('on');
 }
 // 咪牌：按住往上拖慢慢掀開；點一下直接翻
 function setupSqueeze(ce, k) {
@@ -412,12 +438,19 @@ function banner(t, sub, red, huge) {
 function avCenter(i) { const el = seatEls[i]; return el ? center($('.av', el)) : { x: L.cx, y: L.cy }; }
 function showEmo(from, k) {
   if (!EMOS.includes(k)) return; const p = avCenter(from);
-  const el = document.createElement('div'); el.className = 'fly emo'; el.textContent = k; $('#fx').appendChild(el);
-  const w = el.offsetWidth, h = el.offsetHeight;
-  el.animate([{ transform: `translate(${p.x - w / 2}px,${p.y - h / 2}px) scale(.2)`, opacity: 0 }, { transform: `translate(${p.x - w / 2}px,${p.y - h / 2 - L.u * 4}px) scale(1.25)`, opacity: 1, offset: 0.18 }, { transform: `translate(${p.x - w / 2}px,${p.y - h / 2 - L.u * 4}px) scale(1)`, opacity: 1, offset: 0.3 }, { transform: `translate(${p.x - w / 2}px,${p.y - h / 2 - L.u * 6}px) scale(1)`, opacity: 1, offset: 0.85 }, { transform: `translate(${p.x - w / 2}px,${p.y - h / 2 - L.u * 8}px) scale(.8)`, opacity: 0 }], { duration: 2200, easing: 'ease-out' }).onfinish = () => el.remove();
+  const el = document.createElement('div'); el.className = 'fly emo'; el.textContent = k; el.style.fontSize = L.av * 0.95 + 'px'; $('#fx').appendChild(el);
+  const w = el.offsetWidth, h = el.offsetHeight, x = p.x - w / 2, y = p.y - h / 2;
+  el.animate([{ transform: `translate(${x}px,${y}px) scale(.2)`, opacity: 0 }, { transform: `translate(${x}px,${y}px) scale(1.3)`, opacity: 1, offset: 0.15 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.28 }, { transform: `translate(${x}px,${y - L.av * 0.12}px) scale(1.06)`, opacity: 1, offset: 0.55 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.85 }, { transform: `translate(${x}px,${y}px) scale(.6)`, opacity: 0 }], { duration: 2400, easing: 'ease-out' }).onfinish = () => el.remove();
   S.pop();
 }
-function showChat(from, k) { if (!CHATS.includes(k)) return; const p = avCenter(from); const el = document.createElement('div'); el.className = 'bubble'; el.textContent = k; el.style.left = p.x + 'px'; el.style.top = p.y - L.av * 0.6 + 'px'; $('#fx').appendChild(el); setTimeout(() => el.remove(), 2700); S.pop(); }
+const chatLog = [];
+function showChat(from, k) {
+  k = String(k || '').trim(); if (!k) return; const x = G.s && G.s.seats[from];
+  chatLog.push({ n: x ? x.name : '', k, me: G.s && from === G.s.my }); if (chatLog.length > 30) chatLog.shift(); renderChatLog();
+  const p = avCenter(from); const el = document.createElement('div'); el.className = 'bubble'; el.textContent = k;
+  el.style.left = p.x + 'px'; el.style.top = p.y - L.av * 0.55 + 'px'; $('#fx').appendChild(el); setTimeout(() => el.remove(), 4200); S.pop();
+}
+function renderChatLog() { const b = $('#chatLog'); if (!b) return; b.innerHTML = chatLog.map((c) => `<div class="${c.me ? 'me' : ''}"><b></b><span></span></div>`).join(''); [...b.children].forEach((d, i) => { d.firstChild.textContent = chatLog[i].n + '：'; d.lastChild.textContent = chatLog[i].k; }); b.scrollTop = b.scrollHeight; }
 function flyDrink(from, to, k) {
   const d = DRINKS.find((x) => x[0] === k); if (!d) return;
   const a = avCenter(from), b = avCenter(to);
@@ -466,7 +499,10 @@ function closeSheets() { document.querySelectorAll('.sheet.on').forEach((x) => x
 stage.addEventListener('pointerdown', (e) => { if (!e.target.closest('.sheet,.ib,.av,#tipB,.panel,.dlg,#raise,.ab')) closeSheets(); }, true);
 $('#emoB').onclick = () => {
   const el = $('#emoS');
-  el.innerHTML = `<h3>表情</h3><div class="grid">${EMOS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><div class="chats">${CHATS.map((c) => `<button data-c="${c}">${c}</button>`).join('')}</div>`;
+  el.innerHTML = `<h3>表情與聊天</h3><div class="grid">${EMOS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><div class="chats">${CHATS.map((c) => `<button data-c="${c}">${c}</button>`).join('')}</div>
+    <div id="chatLog"></div><form id="chatF"><input id="chatIn" maxlength="40" placeholder="輸入訊息…" autocomplete="off" enterkeyhint="send"><button class="sendB">送出</button></form>`;
+  renderChatLog();
+  $('#chatF').onsubmit = (e) => { e.preventDefault(); const v = $('#chatIn').value.trim(); if (!v) return; send({ t: 'chat', k: v }); $('#chatIn').value = ''; };
   el.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { send({ t: 'emo', k: b.dataset.e }); closeSheets(); });
   el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { send({ t: 'chat', k: b.dataset.c }); closeSheets(); });
   openSheet('emoS');
@@ -509,12 +545,12 @@ $('#tipB').onclick = () => {
 $('#setB').onclick = () => {
   const el = $('#setS'); const me = G.s && G.s.my >= 0 ? G.s.seats[G.s.my] : null;
   const row = (k, t) => `<div class="opt">${t}<button class="sw${opts[k] ? ' on' : ''}" data-k="${k}"></button></div>`;
-  el.innerHTML = `<h3>設定<button class="ib" data-close>✕</button></h3>${row('snd', '音效')}${row('vib', '震動')}${row('four', '四色牌（方塊藍、梅花綠）')}
+  el.innerHTML = `<h3>設定<button class="ib" data-close>✕</button></h3>${row('snd', '音效')}${row('vib', '震動')}${row('four', '四色牌（方塊藍、梅花綠）')}${row('eqOn', '顯示我的勝率')}
     <div class="opt">暫時離開座位<button class="sw${me && me.sitOut ? ' on' : ''}" data-k="sitout"></button></div>
     <div style="display:flex;gap:10px;margin-top:16px"><button class="btn2 ghost" id="leaveB" style="flex:1">離開牌桌</button></div>`;
   el.querySelectorAll('.sw').forEach((b) => b.onclick = () => {
     const k = b.dataset.k; if (k === 'sitout') { send({ t: 'sitout', on: !b.classList.contains('on') }); b.classList.toggle('on'); return; }
-    opts[k] = !opts[k]; store.set(k, opts[k]); b.classList.toggle('on', opts[k]); if (k === 'four') document.body.classList.toggle('four', opts.four);
+    opts[k] = !opts[k]; store.set(k, opts[k]); b.classList.toggle('on', opts[k]); if (k === 'four') document.body.classList.toggle('four', opts.four); if (k === 'eqOn' && G.s) myEquity(G.s, true);
   });
   $('#leaveB').onclick = () => { G.left = true; send({ t: 'leave' }); setTimeout(() => location.reload(), 600); };
   el.querySelectorAll('[data-close]').forEach((b) => b.onclick = closeSheets);
