@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#07060a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>德州撲克</title>
+<link rel="stylesheet" href="poker.css?v=1">
+</head>
+<body>
+<div id="stage">
+  <div id="bg"></div>
+  <div id="table"><div class="rail"></div><div class="felt"><div class="print"><b>TEXAS HOLD'EM</b><small>NO LIMIT · 100 / 200</small></div></div></div>
+    <div id="pot"><span class="lbl">底池</span><span class="amt">0</span></div>
+  <div id="board"></div>
+  <div id="seats"></div>
+  <div id="fx"></div>
+  <div id="banner"></div>
+
+  <header id="top">
+    <button class="ib" id="backB" aria-label="回大廳">‹</button>
+    <button class="ib" id="fsB" aria-label="全螢幕">⛶</button>
+    <div class="tinfo"><b>NLH</b><span id="tname">盲注 100 / 200</span></div>
+    <button id="tipB" aria-label="打賞荷官">打賞</button>
+    <button class="ib" id="histB" aria-label="牌局紀錄">≡</button>
+    <button class="ib" id="setB" aria-label="設定">⚙</button>
+  </header>
+
+  <div id="myInfo"><span id="myHand"></span></div>
+  <div id="acts"></div>
+  <div id="pres"></div>
+  <div id="raise"></div>
+  <button class="ib" id="emoB" aria-label="表情">☺</button>
+  <div id="sess"></div>
+
+  <div class="sheet" id="emoS"></div>
+  <div class="sheet" id="pS"></div>
+  <div class="sheet" id="tipS"></div>
+  <div class="sheet" id="setS"></div>
+  <aside class="panel" id="histP"><header>牌局紀錄<button class="ib" data-close>✕</button></header><div class="body" id="histBody"></div></aside>
+  <div class="dlg" id="dlg"></div>
+  <div id="toast"></div>
+
+  <div id="cover">
+    <div class="glow"></div>
+    <h1><span>TEXAS</span><b>HOLD'EM</b></h1>
+    <p class="sub">無限注德州撲克 · 最多 8 人同桌</p>
+    <div class="prof">
+      <button id="cAv" class="av" aria-label="選頭像"></button>
+      <input id="cName" maxlength="12" placeholder="請輸入暱稱" autocomplete="off">
+    </div>
+    <p class="note">選擇頭像</p>
+    <div id="cAvs" class="avs"></div>
+    <button id="enterB" class="big">進入遊戲</button>
+    <p class="note">試玩版 · 每次入座 20,000 試玩籌碼 · 盲注 100 / 200</p>
+    <div id="logo">DOPESLOT</div>
+  </div>
+</div>
+<script src="poker.js?v=1" type="module"></script>
+</body>
+</html>
