@@ -306,3 +306,4 @@ body.land #myEq{padding:2px calc(var(--u)*1.4) 5px;display:none}body.land #myEq.
 #emoP .chats button{padding:6px 12px;border-radius:99px;font-size:max(15px,calc(var(--u)*2));color:var(--ink);background:rgba(255,255,255,.08);border:1px solid rgba(233,196,106,.3)}
 #emoB.on{background:radial-gradient(circle at 40% 30%,#ffe7a3,#c8912f);color:#2a1a03}
 #chatBar:has(#emoP.on){z-index:35}
+#emoB svg{display:block}
