@@ -107,7 +107,7 @@ body.land .seat.r0 .net{top:calc(var(--av)*-1.15)}
 /* 自己的大牌 */
 #myCards{position:absolute;left:50%;top:var(--myY);transform:translate(-50%,-50%);display:flex;gap:calc(var(--mcw)*.06);--cw:var(--mcw);z-index:9;pointer-events:auto}
 #myCards .card:nth-child(1){transform:rotate(-4deg)}#myCards .card:nth-child(2){transform:rotate(4deg)}
-#myInfo{position:absolute;left:50%;top:var(--myInfoY);transform:translateX(-50%);z-index:10;white-space:nowrap;pointer-events:none}
+#myInfo{position:absolute;left:50%;top:var(--myInfoY);transform:translate(-50%,-100%);display:flex;align-items:center;z-index:10;white-space:nowrap;pointer-events:none}
 #myHand{display:none;font-weight:800;font-size:max(15px,calc(var(--u)*2.3));padding:calc(var(--u)*.3) calc(var(--u)*1.4);border-radius:99px;color:var(--gold2);background:rgba(0,0,0,.6);border:1px solid rgba(233,196,106,.5);white-space:nowrap}
 #myHand.on{display:inline-block}
 /* 上方列 */
@@ -267,8 +267,12 @@ body.land #raise{bottom:calc(env(safe-area-inset-bottom) + var(--u)*14)}
 body.land #emoB{bottom:calc(env(safe-area-inset-bottom) + var(--u)*3)}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media (orientation:landscape){#cover{background-image:linear-gradient(rgba(10,4,8,.6),rgba(5,3,7,.9)),url(bg_l.webp);padding-bottom:calc(var(--u)*8);gap:calc(var(--u)*1.2)}#cover .avs{grid-template-columns:repeat(16,1fr);width:min(94%,calc(var(--u)*150))}#cover h1 span{display:none}#cover h1 b{font-size:calc(var(--u)*9)}#cover .prof{margin-top:0}}
-#myEq{display:none;margin-left:6px;font:800 max(15px,calc(var(--u)*2.3)) var(--num);padding:calc(var(--u)*.3) calc(var(--u)*1.4);border-radius:99px;color:#fff;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.35);white-space:nowrap}
-#myEq.on{display:inline-block}#myEq.hi{color:#9dffb0;border-color:rgba(120,255,150,.55)}
+#myEq{display:none;vertical-align:middle;margin-left:8px;padding:calc(var(--u)*.5) calc(var(--u)*1.8) calc(var(--u)*.9);border-radius:calc(var(--u)*1.6);background:linear-gradient(#241a20f2,#0d090cf2);border:2px solid var(--eqc,#e9c46a);box-shadow:0 0 14px color-mix(in srgb,var(--eqc,#e9c46a) 45%,transparent),0 4px 10px #000;text-align:center;line-height:1.05;position:relative}
+#myEq.on{display:inline-block}
+#myEq small{display:block;font-size:max(15px,calc(var(--u)*1.9));color:#e9e0cc;font-weight:700}
+#myEq b{display:block;font:900 max(24px,calc(var(--u)*4)) var(--num);color:var(--eqc,#e9c46a)}
+#myEq i{position:absolute;left:12%;right:12%;bottom:calc(var(--u)*.4);height:3px;border-radius:2px;background:linear-gradient(90deg,var(--eqc) var(--p),rgba(255,255,255,.18) var(--p))}
+#myEq.hi{--eqc:#5dff8a}#myEq.mid{--eqc:#ffd24a}#myEq.lo{--eqc:#ff6b6b}
 .bubble{max-width:min(60vw,calc(var(--u)*40));white-space:normal;word-break:break-all;text-align:center;line-height:1.3;z-index:30}
 #chatLog{max-height:min(30vh,calc(var(--u)*26));overflow-y:auto;margin:calc(var(--u)*1.2) 0;padding:calc(var(--u)*1);border-radius:10px;background:rgba(0,0,0,.35);font-size:max(15px,calc(var(--u)*2.1));line-height:1.45;text-align:left}
 #chatLog:empty{display:none}
@@ -281,3 +285,5 @@ body.land #emoS .grid{grid-template-columns:repeat(12,1fr);gap:calc(var(--u)*.8)
 body.land #emoS .grid button{font-size:calc(var(--u)*3.6)}
 body.land #emoS .chats{margin-top:calc(var(--u)*1)}
 #chatF{position:sticky;bottom:calc(var(--u)*-2.4);background:linear-gradient(transparent,#0e0a0d 30%);padding-top:6px}
+.seat.vacant>*{display:none!important}
+body.land #myEq{padding:2px calc(var(--u)*1.4) 5px;display:none}body.land #myEq.on{display:inline-flex;align-items:baseline;gap:6px}body.land #myEq small{display:inline}body.land #myEq b{display:inline;font-size:max(20px,calc(var(--u)*3))}

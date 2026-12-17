@@ -75,8 +75,8 @@ function layout() {
   st.setProperty('--printY', land ? '62%' : '60%');
   const me = seatPos(0);
   st.setProperty('--myY', px(land ? me.y - av * 0.1 : me.y - av * 1.35));
-  { const myY = land ? me.y - av * 0.1 : me.y - av * 1.35, ch = u * (land ? 11.5 : 15.5) * 1.4; st.setProperty('--myInfoY', px(myY - ch / 2 - u * 5.2)); }
-  $('#myInfo').style.left = land ? px(me.x + av * 2.15) : '50%'; if (land) { $('#myCards') && ($('#myCards').style.left = px(me.x + av * 2.15)); } else if ($('#myCards')) $('#myCards').style.left = '50%';
+  { const myY = land ? me.y - av * 0.1 : me.y - av * 1.35, ch = u * (land ? 11.5 : 15.5) * 1.4; st.setProperty('--myInfoY', px(myY - ch / 2 - u * (land ? 0.6 : 1.2))); }
+  $('#myInfo').style.left = land ? px(me.x - av * 2.15) : '50%'; if (land) { $('#myCards') && ($('#myCards').style.left = px(me.x - av * 2.15)); } else if ($('#myCards')) $('#myCards').style.left = '50%';
   buildSeats(); if (G.s) render(G.s, true);
 }
 function seatPos(r) { const a = (ANG[r] * Math.PI) / 180; return { x: L.cx + L.rx * Math.cos(a), y: L.cy + L.ry * Math.sin(a) }; }
@@ -216,11 +216,10 @@ function renderBoard(s, prev) {
 function renderSeat(i, s, prev) {
   const el = seatEls[i], x = s.seats[i], px = prev && prev.seats[i];
   if (!x) {
-    el.style.display = s.my >= 0 ? 'none' : '';
-    if (s.my < 0) { el.innerHTML.includes('empty') || (el.querySelector('.av').outerHTML = ''); }
+    el.style.display = s.my >= 0 ? 'none' : ''; el.classList.toggle('vacant', s.my < 0); // 觀戰時空位只留位置（頭像等藏起來）
     return;
   }
-  el.style.display = '';
+  el.style.display = ''; el.classList.remove('vacant');
   const av = $('.av', el); av.style.setProperty('--img', `url(${avUrl(x.av)})`);
   $('.nm', el).textContent = x.name + (x.away ? '（離線）' : x.sitOut ? '（暫離）' : '');
   $('.stk', el).textContent = fmt(x.stack);
@@ -300,8 +299,10 @@ function myEquity(s, force) {
     if (!lose) win += 1 / (ties + 1);
   }
   const pct = win / N * 100;
-  el.textContent = '勝率 ' + (pct >= 99.95 ? '100' : pct.toFixed(1)) + '%';
-  el.classList.toggle('hi', pct >= 50); el.classList.add('on');
+  const txt = (pct >= 99.95 ? '100' : pct.toFixed(1)) + '%';
+  el.innerHTML = `<small>目前勝率</small><b>${txt}</b><i style="--p:${pct.toFixed(1)}%"></i>`;
+  el.className = 'on ' + (pct >= 50 ? 'hi' : pct >= 25 ? 'mid' : 'lo');
+  el.animate([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
 }
 // 咪牌：按住往上拖慢慢掀開；點一下直接翻
 function setupSqueeze(ce, k) {
