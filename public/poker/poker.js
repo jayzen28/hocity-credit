@@ -529,13 +529,18 @@ setInterval(() => { document.querySelectorAll('.tm[data-end]').forEach((el) => {
 // ---------------- 面板：表情、玩家、小費、設定、紀錄 ----------------
 function openSheet(id) { document.querySelectorAll('.sheet.on').forEach((x) => x.id !== id && x.classList.remove('on')); $('#' + id).classList.add('on'); }
 function closeSheets() { document.querySelectorAll('.sheet.on').forEach((x) => x.classList.remove('on')); }
+stage.addEventListener('pointerdown', (e) => { if (!e.target.closest('#emoP,#emoB')) closeEmo(); }, true);
 stage.addEventListener('pointerdown', (e) => { if (!e.target.closest('.sheet,.ib,.av,#tipB,.panel,.dlg,#raise,.ab,#chatBar')) closeSheets(); }, true);
+// 表情與快捷句：直接在左邊聊天框裡打開（蓋在訊息上，不夠高就往上長），再按一次 ☺ 或點別處收起
+function closeEmo() { const p = $('#emoP'); if (p) p.classList.remove('on'); $('#emoB').classList.remove('on'); }
 $('#emoB').onclick = () => {
-  const el = $('#emoS');
-  el.innerHTML = `<h3>表情與聊天</h3><div class="grid">${EMOS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><div class="chats">${CHATS.map((c) => `<button data-c="${c}">${c}</button>`).join('')}</div>`;
-  el.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { send({ t: 'emo', k: b.dataset.e }); closeSheets(); });
-  el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { send({ t: 'chat', k: b.dataset.c }); closeSheets(); });
-  openSheet('emoS');
+  const el = $('#emoP');
+  if (el.classList.contains('on')) return closeEmo();
+  el.innerHTML = `<div class="grid">${EMOS.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')}</div><div class="chats">${CHATS.map((c) => `<button type="button" data-c="${c}">${c}</button>`).join('')}</div>`;
+  el.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { send({ t: 'emo', k: b.dataset.e }); closeEmo(); });
+  el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { send({ t: 'chat', k: b.dataset.c }); closeEmo(); });
+  const box = $('#chatBox'); el.style.minHeight = box.offsetHeight + 'px';
+  closeSheets(); el.classList.add('on'); $('#emoB').classList.add('on');
 };
 $('#chatF').onsubmit = (e) => { e.preventDefault(); const i = $('#chatIn'), v = i.value.trim(); if (!v) return; send({ t: 'chat', k: v }); i.value = ''; };
 function openPlayer(i) {

@@ -298,3 +298,11 @@ body.land #myEq{padding:2px calc(var(--u)*1.4) 5px;display:none}body.land #myEq.
 #chatBar #emoB{position:static;flex:none}
 #chatBar #chatIn{height:max(40px,calc(var(--u)*6));font-size:max(16px,calc(var(--u)*2.2))}
 #chatBar .sendB{flex:none;height:max(40px,calc(var(--u)*6));padding:0 max(12px,calc(var(--u)*1.8));font-size:max(17px,calc(var(--u)*2.2))}
+#emoP{display:none;position:absolute;left:0;right:0;bottom:calc(max(40px,var(--u)*6) + var(--u)*.8);max-height:min(60vh,calc(100vh - 80px));overflow-y:auto;box-sizing:border-box;padding:calc(var(--u)*1.2);border-radius:calc(var(--u)*1.6);background:linear-gradient(#22191ff5,#0e0a0df5);border:1px solid rgba(233,196,106,.55);box-shadow:0 -6px 24px rgba(0,0,0,.6);z-index:2}
+#emoP.on{display:flex;flex-direction:column;justify-content:flex-end;gap:calc(var(--u)*1)}
+#emoP .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+#emoP .grid button{aspect-ratio:1;max-height:56px;font-size:max(24px,calc(var(--u)*3.4));border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(233,196,106,.2);display:grid;place-items:center;padding:0}
+#emoP .chats{display:flex;flex-wrap:wrap;gap:6px}
+#emoP .chats button{padding:6px 12px;border-radius:99px;font-size:max(15px,calc(var(--u)*2));color:var(--ink);background:rgba(255,255,255,.08);border:1px solid rgba(233,196,106,.3)}
+#emoB.on{background:radial-gradient(circle at 40% 30%,#ffe7a3,#c8912f);color:#2a1a03}
+#chatBar:has(#emoP.on){z-index:35}
