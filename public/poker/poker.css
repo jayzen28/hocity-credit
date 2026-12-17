@@ -307,3 +307,6 @@ body.land #myEq{padding:2px calc(var(--u)*1.4) 5px;display:none}body.land #myEq.
 #emoB.on{background:radial-gradient(circle at 40% 30%,#ffe7a3,#c8912f);color:#2a1a03}
 #chatBar:has(#emoP.on){z-index:35}
 #emoB svg{display:block}
+.bubble.side{transform:translate(0,-50%);animation-name:bubS;text-align:left}
+.bubble.side::before{content:'';position:absolute;left:-7px;top:50%;margin-top:-7px;border:7px solid transparent;border-left:0;border-right-color:#fff}
+@keyframes bubS{0%{opacity:0;transform:translate(-8px,-50%) scale(.8)}12%{opacity:1;transform:translate(0,-50%) scale(1)}85%{opacity:1}100%{opacity:0}}

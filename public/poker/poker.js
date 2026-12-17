@@ -442,7 +442,7 @@ function showEmo(from, k) {
   if (!EMOS.includes(k)) return; const p = avCenter(from);
   { const x = G.s && G.s.seats[from]; chatLog.push({ n: x ? x.name : '', k, me: G.s && from === G.s.my }); if (chatLog.length > 30) chatLog.shift(); renderChatLog(); }
   const el = document.createElement('div'); el.className = 'fly emo'; el.textContent = k; el.style.fontSize = L.av * 0.95 + 'px'; $('#fx').appendChild(el);
-  const w = el.offsetWidth, h = el.offsetHeight, x = p.x - w / 2, y = p.y - h / 2;
+  const w = el.offsetWidth, h = el.offsetHeight, mine = G.s && from === G.s.my, x = mine ? p.x + L.av * 0.5 : p.x - w / 2, y = p.y - h / 2; // 自己發的表情：頭像右邊、緊貼頭像
   el.animate([{ transform: `translate(${x}px,${y}px) scale(.2)`, opacity: 0 }, { transform: `translate(${x}px,${y}px) scale(1.3)`, opacity: 1, offset: 0.15 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.28 }, { transform: `translate(${x}px,${y - L.av * 0.12}px) scale(1.06)`, opacity: 1, offset: 0.55 }, { transform: `translate(${x}px,${y}px) scale(1)`, opacity: 1, offset: 0.85 }, { transform: `translate(${x}px,${y}px) scale(.6)`, opacity: 0 }], { duration: 2400, easing: 'ease-out' }).onfinish = () => el.remove();
   S.pop();
 }
@@ -452,7 +452,7 @@ function showChat(from, k) {
   chatLog.push({ n: x ? x.name : '', k, me: G.s && from === G.s.my }); if (chatLog.length > 30) chatLog.shift(); renderChatLog();
   const p = avCenter(from); const el = document.createElement('div'); el.className = 'bubble'; el.textContent = k;
   let bx = p.x, by = p.y - L.av * 0.55;
-  if (G.s && from === G.s.my) { const mi = $('#myInfo').getBoundingClientRect(), mc = $('#myCards'); const top = Math.min(mi.height ? mi.top : 1e9, mc ? mc.getBoundingClientRect().top : 1e9); if (top < 1e9) { by = top - 6; bx = mc ? mc.getBoundingClientRect().left + mc.getBoundingClientRect().width / 2 : bx; } } // 自己的訊息放在手牌和勝率上面，不蓋住牌
+  if (G.s && from === G.s.my) { el.classList.add('side'); bx = p.x + L.av * 0.56; by = p.y; el.style.maxWidth = Math.max(140, L.w - bx - 12) + 'px'; } // 自己說的話：頭像右邊、緊貼頭像
   el.style.left = bx + 'px'; el.style.top = by + 'px'; $('#fx').appendChild(el); setTimeout(() => el.remove(), 4200); S.pop();
 }
 // 桌面常駐聊天框：保留最近 30 句，可往上滾；框下面一排「表情鈕＋輸入框＋送出」直接打字
