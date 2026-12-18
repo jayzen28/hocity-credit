@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0b0708">
 <title>遊戲 · 豪彩城</title>
-<link rel="stylesheet" href="/play.css?v=3">
+<link rel="stylesheet" href="/play.css?v=4">
 </head>
 <body>
 <header class="pbar">
@@ -31,16 +31,29 @@
 </main>
 <script src="/play.js?v=16" type="module"></script>
 <script>
-// 全螢幕（整個遊戲頁，上方列保留，注單照樣能開）。iPhone Safari 不支援就不顯示。
+// 全螢幕（整個遊戲頁）。iPhone Safari 不支援就不顯示。
+// 2026-12-15 共通進遊戲流程：遊戲裡有 DopeSlot 共用按鈕（左上角 大廳／全螢幕／注單，assets/shell.js）時，
+// 上方列整條收起來，遊戲蓋滿畫面；按鈕透過 postMessage 叫這一頁做事。
 (() => {
-  const de = document.documentElement, b = document.getElementById('fsBtn');
+  const de = document.documentElement, b = document.getElementById('fsBtn'), gf = document.getElementById('gf');
   const req = de.requestFullscreen || de.webkitRequestFullscreen;
-  if (!req || !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) return;
+  const can = !!(req && (document.fullscreenEnabled || document.webkitFullscreenEnabled));
   const cur = () => document.fullscreenElement || document.webkitFullscreenElement;
-  const sync = () => { const on = !!cur(); b.textContent = on ? '離開全螢幕' : '全螢幕'; b.classList.toggle('gold', on); };
-  b.hidden = false; sync();
-  b.onclick = async () => { try { if (cur()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document); else await req.call(de, { navigationUI: 'hide' }); } catch (e) {} sync(); };
+  let land = false;
+  const tell = (m) => { try { gf.contentWindow.postMessage(m, '*'); } catch (e) {} };
+  const sync = () => { const on = !!cur(); b.textContent = on ? '離開全螢幕' : '全螢幕'; b.classList.toggle('gold', on); tell({ ds: 'fs-state', on }); };
+  const enter = async () => { if (!can || cur()) return; try { await req.call(de, { navigationUI: 'hide' }); if (land) try { await screen.orientation.lock('landscape'); } catch (e) {} } catch (e) {} };
+  const exit = async () => { try { if (cur()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} };
+  if (can) { b.hidden = false; sync(); }
+  b.onclick = async () => { if (cur()) await exit(); else await enter(); sync(); };
   ['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, sync));
+  window.addEventListener('message', async (e) => {
+    if (e.source !== gf.contentWindow) return;
+    const m = e.data; if (!m || typeof m !== 'object') return;
+    if (m.ds === 'shell') { land = !!m.land; document.body.classList.add('shelled'); tell({ ds: 'host', bets: !document.getElementById('betsBtn').classList.contains('hidden'), fs: can }); sync(); }
+    else if (m.ds === 'fs') { if (m.land) land = true; if (m.on) await enter(); else await exit(); sync(); }
+    else if (m.ds === 'bets') document.getElementById('betsBtn').click();
+  });
 })();
 </script>
 </body>

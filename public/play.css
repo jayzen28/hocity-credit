@@ -42,3 +42,6 @@ body { display: flex; flex-direction: column; height: 100dvh; }
 .pmsg { text-align: center; color: #a8957f; padding: 28px 0; }
 .pmore { display: block; margin: 12px auto 0; }
 @media (max-width: 600px) { .panel { width: 100%; border-left: 0; } }
+/* 2026-12-15：遊戲有共用左上角按鈕（大廳／全螢幕／注單）時收起上方列，遊戲蓋滿 */
+body.shelled .pbar { display: none; }
+body.shelled .panel { padding-top: env(safe-area-inset-top); }
