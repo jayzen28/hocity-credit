@@ -215,7 +215,7 @@ function s7Steps(round, bet) {
   out.push(`<div class="bstep muted">這一局之後的計數：荔枝 ${round.fc}、鈴鐺 ${round.fb}</div>`);
   return roundEnd(round, amt, out);
 }
-// 夜上海：243 路；主遊戲收集密電，集滿 4 個進潛入行動（鑰匙升級場景、警報扣機會、保險庫開獎）
+// 夜上海：5×5 盤面 3125 路；主遊戲收集密電，集滿 4 個進潛入行動（鑰匙升級場景、警報扣機會、保險庫開獎）
 function shSteps(round, bet) {
   const r2 = (v) => Math.round(v * bet * 100) / 100, amt = (v) => fmt(r2(v)), out = []; let cents = 0;
   const cell = (v) => v === 9 ? '<b class="bx" style="position:static">WILD</b>' : SHN[v] ? img(`shanghai/s${v}.webp`, SHN[v]) : '';
