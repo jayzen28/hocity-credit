@@ -16,7 +16,7 @@ const S7 = { C: '荔枝', O: '橘子', M: '橄欖', B: '鈴鐺', W: '西瓜', Y:
 const SHN = ['10', 'J', 'Q', 'K', '香檳', '摺扇', '懷錶', '留聲機', '密電', 'WILD', '鑰匙', '警報'], SH_SC = ['舞廳', '貴賓包廂', '保險庫'], SH_MULT = [5, 8, 15];
 const DP_JP = ['MINI', 'MINOR', 'MAJOR', 'GRAND'];
 const MODE = { base: '主遊戲', buy5: '購買免費遊戲 5★', buy6: '購買免費遊戲 6★' };
-const BUY_NAME = { 'gummie-party': ['購買免費遊戲'], 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'],
+const BUY_NAME = { 'fortune-gods-vault': ['財神補庫', '醒獅連轉', '財神滿庫'], 'night-market-tycoon': ['夜市小吃', '排隊名店', '老闆請客'],
   'shanghai-nights': ['潛入行動', '直攻保險庫'],
   'eye-of-horus': ['荷魯斯之眼', '神諭寶珠', '法老寶藏'], 'golden-lucky-lamb': ['羊寶寶報喜', '羊圈滿滿', '三羊開泰'], 'hot-cat-girls': ['貓娘派對', '雙倍變身', '貓后寵愛'], 'dragon-palace-treasure': ['龍宮尋寶', '珍珠滿倉', '龍王賜寶'] };
 
@@ -64,7 +64,7 @@ export function summary(x) {
 function board(grid, cell, nRows) {
   if (!Array.isArray(grid) || !grid.length) return '';
   const cols = grid.length, rows = nRows || grid[0].length; let h = '';
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) h += `<span class="bc">${cell(grid[c][r], c, r)}</span>`;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const v = cell(grid[c][r], c, r); h += v === '' ? '<span class="bc nx"></span>' : `<span class="bc">${v}</span>`; } // 空字串＝盤面外（例：鐵砧形）
   return `<div class="bboard" style="grid-template-columns:repeat(${cols},1fr)">${h}</div>`;
 }
 const img = (src, alt) => `<img src="${ASSET}${src}" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy">`;
@@ -254,9 +254,28 @@ function gumSteps(round, bet) {
     out.push(spinSum(sp.win || 0, amt));
   }
   if (round.capped) out.push('<div class="bstep">已達最高 10,000 倍</div>');
-  return out;
+  return out.join('');
 }
-const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps, 'gummie-party': gumSteps };
+// 雷神鍛造廠：每一轉的開局盤面（鐵砧形 29 格，畫在 8×5 格子上）、重鑄幾次、贏分；免費遊戲另列鍛造倍數
+const FORGE_N = ['鐵錠', '鐵釘', '符文銀幣', '鉗子', '鍛造錘', '盾牌', '符文戰斧', '雷霆長劍', '雷神之錘', '閃電符文（百搭）', '燒紅鐵砧'];
+const FORGE_ROWS = [[0, 7], [1, 7], [3, 6], [3, 6], [2, 7]];
+function forgeSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0, k = 0;
+  const encs = [].concat(round.ev && round.ev.b ? [round.ev.b] : [], round.ev && round.ev.f ? round.ev.f : []);
+  const cell = (v) => (v == null ? '' : img(`forge/assets/s${v}.webp`, FORGE_N[v] || ''));
+  for (const sp of round.spins || []) {
+    const e = (encs[k++] || '').split('|')[0], g = Array.from({ length: 8 }, () => Array(5).fill(null));
+    let i = 0; if (e.length === 29) FORGE_ROWS.forEach(([a, b], r) => { for (let c = a; c <= b; c++) g[c][r] = parseInt(e[i++], 36); });
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    if (e.length === 29) out.push(board(g, cell));
+    if (sp.win > 0) out.push(`<div class="bstep">相連消除 ${sp.n} 輪，重鑄 ${sp.rf} 次${sp.type === 'free' && sp.mult > 1 ? `，鍛造倍數 ×${sp.mult}` : ''}</div>`);
+    if (sp.scat >= 3) out.push(`<div class="bstep">燒紅鐵砧 ${sp.scat} 個${sp.type === 'free' ? `，免費遊戲 +${sp.add || 5} 次` : '，進入免費遊戲'}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+  }
+  if (round.capped) out.push('<div class="bstep">已達最高 10,000 倍</div>');
+  return out.join('');
+}
+const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps, 'gummie-party': gumSteps, 'thunder-forge': forgeSteps };
 
 // ---- 彩票（刮刮樂）：一次購買一張注單，裡面每一張票各寫一段。u＝這款的獎金單位（票上的數字 × u ＝ 點數） ----
 const MJ = (k) => (/^[mps]\d$/.test(k) ? k[1] + { m: '萬', p: '筒', s: '條' }[k[0]] : { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' }[k] || k);
@@ -584,4 +603,5 @@ export const DETAIL_CSS = `
 .bdet .bc{position:relative;aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.25);border-radius:4px;overflow:hidden}
 .bdet .bc img{width:100%;height:100%;object-fit:contain}
 .bdet .bx{position:absolute;right:1px;bottom:0;color:#ffd34d;font-size:11px;line-height:1.2;text-shadow:0 0 3px #000,0 0 3px #000}
+.bdet .bc.nx{visibility:hidden}
 `;
