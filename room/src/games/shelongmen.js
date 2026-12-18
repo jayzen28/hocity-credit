@@ -14,6 +14,7 @@ export const SL = {
   turnBased: true,
   maxSeats: 5, // Jay 12/15：一桌最多 5 人
   minPlayers: 2,
+  allIn: true, // Jay 12/16：不限帶入，坐下時額度整筆上桌、不夠射自動從額度補，離桌全部退回
   // 節奏（Jay 12/15 嫌太快看不清楚，全部放慢）
   betMs: 5000, // 下一局倒數
   showMs: 6500, // 一局結束後停留
@@ -26,6 +27,10 @@ export const SL = {
   revealMs: 3800, // 翻開後停留（看清楚結果、旁注派彩）
   passMs: 3000, // 不射／相鄰自動過：照樣翻開第三張（旁注要用），停留
   sideMax: 10, // 每種旁注每手最多押幾份底注
+  tables: 8, // Jay 12/16：每個底注一個入口，進去有 8 桌可選（看得到每桌底池），坐滿可以排隊
+  idleKick: 5, // Jay 12/16：輪到沒操作＝不射，連續 5 次沒操作請下桌
+  lateCaps: [0.25, 0.5, 0.75], // Jay 12/16：中途上桌的人自己第 1／2／3 次輪到最多押底池的 1/4、1/2、3/4，第 4 次起不限；底池清空重開後取消
+  checkLaps: 10, // 一個底池繞很久時，每 10 圈先寫一次注單（報表不會等太久），底池照常繼續
   maxLaps: 50, // Jay 12/15：無限圈直到底池清空；50 圈只是防止整桌卡死的保險（實際上幾乎不會到）
   rakePct: 5, // 射中贏的錢抽 5%（Jay 12/15）
 };
@@ -52,8 +57,9 @@ export function pairSides(a) { const r = rankOf(a); return [...(r < 13 ? ['hi'] 
 export const lossMult = (kind) => (kind === 'pair' ? 3 : 2);
 
 // 這一手可以押的範圍（分）。min > max 代表押不起，只能不射。
-export function betRange(potC, anteC, chipsC, kind) {
-  const max = Math.min(potC, Math.floor(chipsC / lossMult(kind)));
+//   capC＝這一桌的射門上限（限紅，分）；0／沒給＝不限（最多押整個底池）。
+export function betRange(potC, anteC, chipsC, kind, capC = 0) {
+  const max = Math.min(potC, Math.floor(chipsC / lossMult(kind)), capC > 0 ? capC : Infinity);
   const min = Math.min(anteC, potC);
   return { min, max };
 }
@@ -73,7 +79,7 @@ export function judge(posts, third, side) {
 
 // 系統玩家的打法（文件定案）：只看門柱（跟真人看到的一樣），算期望值；射了划算（扣掉抽水、撞柱賠 2 倍／三條賠 3 倍後還是賺）就押整個底池（受籌碼上限），不划算就不射。
 // 剩下 50 張：門柱不同點，中間有 g 種點數 → 射中 4g/50、撞柱 6/50；同點猜 k 種點數那邊 → 猜中 4k/50、三條 2/50。
-export function aiDecide(posts, potC, anteC, chipsC, rakePct) {
+export function aiDecide(posts, potC, anteC, chipsC, rakePct, capC = 0) {
   const kind = postKind(posts[0], posts[1]);
   if (kind === 'adj') return { pass: true };
   const keep = 1 - rakePct / 100;
@@ -87,7 +93,7 @@ export function aiDecide(posts, potC, anteC, chipsC, rakePct) {
     pWin = (4 * Math.max(hiK, loK)) / 50; pBad = 2 / 50; badMult = 3;
   }
   const ev = pWin * keep - pBad * badMult - (1 - pWin - pBad);
-  const { min, max } = betRange(potC, anteC, chipsC, kind);
+  const { min, max } = betRange(potC, anteC, chipsC, kind, capC);
   if (!(ev > 0) || max < min || max <= 0) return { pass: true };
   return { pass: false, amt: max, side };
 }
@@ -136,4 +142,18 @@ export function settleSide(bets, posts, third, only) {
     stake += amt; pay += p; items.push({ id, amt, pay: p, tag: w.tag || null });
   }
   return { stake, pay, items };
+}
+
+// 這個人這一手還射不射得起（以最寬鬆的「有空格」來算：最少押一份底注，撞柱賠 2 倍）
+export function canAfford(potC, anteC, chipsC) { return potC > 0 && Math.floor(chipsC / 2) >= Math.min(anteC, potC); }
+
+// 沒人射得起（或繞到保險圈數）時退底池：照每個人「淨放進去」（放進底池的－從底池拿走的）的比例退，放得多退得多（Jay 12/16 同意）。
+//   nets：[[id, 淨放進的分]]（負的當 0）；全部是 0 就平均。除不盡的零頭給淨放進最多的人。回傳 {id: 退多少分}
+export function splitRefund(potC, nets) {
+  const w = nets.map(([id, n]) => [id, Math.max(0, n)]), tot = w.reduce((a, [, n]) => a + n, 0), out = {};
+  if (!w.length) return out;
+  if (tot <= 0) { const each = Math.floor(potC / w.length); w.forEach(([id]) => (out[id] = each)); out[w[0][0]] += potC - each * w.length; return out; }
+  let given = 0; for (const [id, n] of w) { out[id] = Math.floor(potC * n / tot); given += out[id]; }
+  const top = w.reduce((a, b) => (b[1] > a[1] ? b : a))[0]; out[top] += potC - given;
+  return out;
 }

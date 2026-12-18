@@ -325,6 +325,37 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const bd = (await ag('/bet/' + last[0].id)).bet;
   ok(last.length === 9 && bd.bet_no && bd.result && bd.result.round && bd.result.round.spins.length >= 1 && bd.detail.buy === 0 && bd.stake === 1000, gname + '：注單有注單號與完整盤面', { n: last.length, d: bd.detail });
 }
+// Gummie Party：7×7 三消連鎖、免費遊戲倍數格；只有一種購買（100 倍）；round.ev 給遊戲頁重跑出一樣的盤面
+{
+  const gid = 'gummie-party', gname = '軟糖派對', L = await ag('/game/launch', { game_id: gid });
+  ok(L.ok && /op_url=.*rgs%2Fds/.test(L.url) && L.name === gname, gname + '：可以進遊戲', L);
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(au.j.ok && au.j.bets.length === 17 && au.j.max_buy === 10000, gname + '：級距與購買上限', au.j);
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true;
+  for (let i = 0; i < 12; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 10, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; const r = z.j.round; if (!r.ev || typeof r.ev.b !== 'string' || r.ev.b.length < 49 || !Array.isArray(r.spins) || r.spins[0].type !== 'base' || r.spins.length !== 1 + r.ev.f.length || Math.abs(z.j.win - Math.round(r.total * 10 * 100) / 100) > 1e-9) shape = false; } }
+  const zb = await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 0, rid: gid + 'b' + Date.now() });
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 12 && shape && zb.j.ok && zb.j.cost === 1000 && zb.j.round.ev.b === null && zb.j.round.ev.f.length >= 10 && Math.abs(b1 - (b0 - 120 - 1000 + paid + zb.j.win)) < 0.001, gname + '：12 轉＋購買一次，額度對得起來', { n, shape, b0, b1, paid, buy: zb.j.win, err: zb.j.error });
+  ok((await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 1 })).j.error === 'ERR_VAL' && (await rgs('/ds/play', { sessionID: L.token, bet: 200, buy: 0, rid: gid + 'o' + Date.now() })).j.error === 'ERR_GLE', gname + '：不存在的購買選項、購買超過上限都拒絕');
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(last.length === 13 && bd.bet_no && bd.result.round.ev.f.length === bd.result.round.spins.length && bd.detail.buy === 0 && bd.stake === 1000, gname + '：注單有注單號與每一轉的盤面', { n: last.length, d: bd.detail });
+}
+// 雷神鍛造廠：鐵砧 29 格相連消除＋重鑄；只有一種購買（100 倍）；round.ev 給遊戲頁重跑出一樣的盤面
+{
+  const gid = 'thunder-forge', gname = '雷神鍛造廠', L = await ag('/game/launch', { game_id: gid });
+  ok(L.ok && /op_url=.*rgs%2Fds/.test(L.url) && L.name === gname, gname + '：可以進遊戲', L);
+  const au = await rgs('/ds/auth', { sessionID: L.token });
+  ok(au.j.ok && au.j.bets.length === 17 && au.j.max_buy === 10000, gname + '：級距與購買上限', au.j);
+  const { replay } = await import('../lib/engines/forge.js');
+  const b0 = (await ge('/account/' + agId)).account.balance; let paid = 0, n = 0, shape = true;
+  for (let i = 0; i < 12; i++) { const z = await rgs('/ds/play', { sessionID: L.token, bet: 10, rid: gid + i + Date.now() }); if (z.status === 200 && z.j.ok) { n++; paid += z.j.win; const r = z.j.round; if (!r.ev || typeof r.ev.b !== 'string' || !Array.isArray(r.spins) || r.spins[0].type !== 'base' || r.spins.length !== 1 + r.ev.f.length || Math.abs(replay(r.ev).total - r.total) > 1e-9 || Math.abs(z.j.win - Math.round(r.total * 10 * 100) / 100) > 1e-9) shape = false; } }
+  const zb = await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 0, rid: gid + 'b' + Date.now() });
+  const b1 = (await ge('/account/' + agId)).account.balance;
+  ok(n === 12 && shape && zb.j.ok && zb.j.cost === 1000 && zb.j.round.ev.b === null && zb.j.round.ev.f.length >= 10 && Math.abs(replay(zb.j.round.ev).total - zb.j.round.total) < 1e-9 && Math.abs(b1 - (b0 - 120 - 1000 + paid + zb.j.win)) < 0.001, gname + '：12 轉＋購買一次，額度對得起來、遊戲頁重播結果一樣', { n, shape, b0, b1, paid, buy: zb.j.win, err: zb.j.error });
+  ok((await rgs('/ds/play', { sessionID: L.token, bet: 10, buy: 1 })).j.error === 'ERR_VAL' && (await rgs('/ds/play', { sessionID: L.token, bet: 200, buy: 0, rid: gid + 'o' + Date.now() })).j.error === 'ERR_GLE', gname + '：不存在的購買選項、購買超過上限都拒絕');
+  const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = (await ag('/bet/' + last[0].id)).bet;
+  ok(last.length === 13 && bd.bet_no && bd.result.round.ev.f.length === bd.result.round.spins.length && bd.detail.buy === 0 && bd.stake === 1000, gname + '：注單有注單號與每一轉的盤面', { n: last.length, d: bd.detail });
+}
 // 皇冠水果盤：20 條線、沒有購買免費遊戲
 {
   const gid = 'royal-crown-777', gname = '皇冠水果盤';
@@ -504,15 +535,15 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
       name + '：打 6 局，發牌先扣注金、結束前看不到暗牌、上一局沒打完不能再發；結束後額度＝扣注金＋派彩，一局一張注單（有荷官與每一手的牌）', { good, held, hidden, twice, n, len: last.length, bad, bd });
   }
   ok((await ge('/bj/sweep', { idle: 0 })).code === 'forbidden', '代為停牌結算只有大股東能手動執行');
-  // 21 點的水位：預設跟官網同一檔，大股東可以在後台改，上限 97
+  // 21 點的水位：預設跟官網同一檔，大股東可以在後台改，範圍 75～98
   {
     const set = (id, target) => bossOk('/game-rtp', { game_id: id, target });
-    const hi = await set('blackjack', 98), lo = await set('blackjack', 70), okSet = await set('blackjack', 90), li = (await bossOk('/game-rtp')).items.find((x) => x.id === 'blackjack');
+    const hi = await set('blackjack', 98.1), lo = await set('blackjack', 74.9), okSet = await set('blackjack', 90), li = (await bossOk('/game-rtp')).items.find((x) => x.id === 'blackjack');
     const L = await ag('/game/launch', { game_id: 'blackjack' }), S = { sessionID: L.token }; let z = await rgs('/bj/deal', { ...S, main: 10, rid: 'rtp-' + Date.now() }), g = 0;
     while (z.j.ok && z.j.round.phase !== 'done' && g++ < 12) z = z.j.round.phase === 'ins' ? await rgs('/bj/act', { ...S, m: 'I', yes: false, rid: 'ri' + g + Date.now() }) : await rgs('/bj/act', { ...S, m: 'S', rid: 'rs' + g + Date.now() });
     const last = (await ag('/bets?mine=1&game=blackjack')).items.filter((x) => x.id > 0), mine = (await ag('/bet/' + last[0].id)).bet, seen = (await bossOk('/bet/' + last[0].id)).bet;
     const clr = await set('blackjack', null), li2 = (await bossOk('/game-rtp')).items.find((x) => x.id === 'blackjack');
-    ok(hi.code === 'rtp_max' && lo.code === 'rtp_range' && okSet.ok && li.target === 90 && li.max === 97 && li.modes[0].rtp === 94 && z.j.ok && mine.detail.rtp === undefined && seen.detail.rtp === 90 && clr.ok && li2.target === null, '21 點水位：後台可設 80～97（98 被拒絕），設定只有大股東在注單上看得到，清掉回到原本', { hi, lo, okSet, li, mine: mine.detail, seen: seen.detail, clr, li2 });
+    ok(hi.code === 'rtp_max' && lo.code === 'rtp_range' && okSet.ok && li.target === 90 && li.max === 98 && li.min === 75 && li.modes[0].rtp === 94 && z.j.ok && mine.detail.rtp === undefined && seen.detail.rtp === 90 && clr.ok && li2.target === null, '21 點水位：後台可設 75～98（98.1、74.9 被拒絕），設定只有大股東在注單上看得到，清掉回到原本', { hi, lo, okSet, li, mine: mine.detail, seen: seen.detail, clr, li2 });
   }
 }
 // 賽馬、賽艇、賽車：每 5 分鐘一場、所有人同一場。下注先扣注金，停止下注後才公布這一場的結果，跑完才派彩（一人一場一張注單）
@@ -547,6 +578,13 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
       name + `：跑完才派彩（押 170、派 ${exp}），照賽果自己算一次對得上；一場一張注單，有名次與每一注`, { s3: { ...s3.j, seeds: 0 }, exp, b1, b2, bd });
   }
   if (c0.ok) await bossOk('/rc/clock', { shift_ms: 0 });
+}
+// 賽馬、賽艇、賽車依本月 RTP 挑賽果（2026-12-16）：後台 RTP 清單看得到本月實際 RTP、可以設 75～98
+{
+  const li = await bossOk('/game-rtp'), it = li.items.filter((x) => ['dope-derby', 'dope-boat', 'dope-racing'].includes(x.id));
+  ok(it.length === 3 && it.every((x) => x.min === 75 && x.max === 98 && x.month && x.month.stake > 0 && x.modes[0].name === '畫面賠率'), '賽馬賽艇賽車在後台 RTP 清單、有本月實際 RTP', it);
+  const s1 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 92 }), s2 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: 98.5 }), s3 = await bossOk('/game-rtp', { game_id: 'dope-derby', target: null });
+  ok(s1.ok && s1.target === 92 && !s2.ok && s3.ok, '賽馬 RTP 可設 92、98.5 被拒、可清掉', { s1, s2, s3 });
 }
 // 小遊戲：小瑪莉（押水果、有中先掛著贏分，可比倍或收分，一局一張注單）、夜市小鋼珠（按白鈕當下開）、戳戳樂（每格獨立開，連戳是一張注單）
 {
@@ -608,6 +646,48 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
     ok(L.ok && au.j.game === 'poke' && au.j.bets.join() === '10,20,50,100' && au.j.max_n === 5 && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 40 && five.stake === five.detail.per * 5 && bd.result.picks.length === 5 && bd.result.picks[4].h === 32,
       '戳戳樂：每格 10／20／50／100 點、一次最多 5 格；戳 40 次額度與注單都對，連戳 5 格是一張注單', why || { e: e.map((x) => x.j.error), bal: await bal(), exp, n: list.length });
   }
+  { // 3D 骰寶：一局押很多門、一張注單；派彩照賠率表；每門最多 1,000、一局最多 10,000
+    const { settle } = await import('../lib/engines/mn_sicbo.js');
+    const gid = 'sicbo-3d', L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/mn/auth', S), b0 = await bal();
+    const e = [await rgs('/mn/play', { ...S, bets: {} }), await rgs('/mn/play', { ...S, bets: { big: 15 } }), await rgs('/mn/play', { ...S, bets: { big: 1010 } }), await rgs('/mn/play', { ...S, bets: { nope: 10 } }), await rgs('/mn/play', { ...S, bets: { big: '10' } }),
+      await rgs('/mn/play', { ...S, bets: Object.fromEntries(['t4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't14'].map((k) => [k, 1000])) })];
+    let exp = b0, good = true, why = null;
+    const sets = [{ big: 100 }, { small: 50, t10: 10, c12: 10 }, { tr3: 10, any3: 10, d6: 50 }, { s1: 100, s2: 100, s3: 100, s4: 100, s5: 100, s6: 100 }, { odd: 1000, even: 1000, t4: 10 }];
+    for (let i = 0; i < 40; i++) { const bets = sets[i % sets.length], st = Object.values(bets).reduce((a, x) => a + x, 0), id = rid(), z = await rgs('/mn/play', { ...S, bets, rid: id }); if (!z.j.ok) { good = false; why = z.j; break; }
+      const sv = settle(bets, z.j.dice); exp = r2(exp - st + sv.pay);
+      if (z.j.dice.length !== 3 || z.j.dice.some((x) => !(x >= 1 && x <= 6)) || z.j.pay !== sv.pay || z.j.balance !== exp || JSON.stringify(z.j.wins) !== JSON.stringify(sv.wins)) { good = false; why = why || { z: z.j, exp, sv }; }
+      if (i % 9 === 0 && JSON.stringify((await rgs('/mn/play', { ...S, bets, rid: id })).j) !== JSON.stringify(z.j)) { good = false; why = why || 'replay'; } }
+    const list = await mine(gid), bd = (await ag('/bet/' + list[0].id)).bet;
+    ok(L.ok && au.j.game === 'sicbo' && au.j.chips.join() === '10,50,100,500,1000' && au.j.max_area === 1000 && au.j.max_total === 10000 && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 40 && bd.result.mn === 'sicbo' && bd.result.dice.join() === list[0].detail.dice.join(),
+      '3D 骰寶：籌碼 10～1,000、每門最多 1,000、一局最多 10,000；開 40 局額度與注單都對，重送不會多扣', why || { e: e.map((x) => x.j.error), au: au.j, bal: await bal(), exp, n: list.length });
+  }
+  { // 雷電 Plinko：一球一張注單；路線一定落在開出的那一格
+    const { PAY } = await import('../lib/engines/mn_plinko.js');
+    const gid = 'thunder-plinko', L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/mn/auth', S), b0 = await bal();
+    const e = [await rgs('/mn/play', { ...S, bet: 30, rows: 16, risk: 'mid' }), await rgs('/mn/play', { ...S, bet: 10, rows: 17, risk: 'mid' }), await rgs('/mn/play', { ...S, bet: 10, rows: 12, risk: 'max' }), await rgs('/mn/play', { ...S, bet: '10', rows: 12, risk: 'low' }), await rgs('/mn/double', { ...S, pick: 'big' })];
+    let exp = b0, good = true, why = null;
+    for (let i = 0; i < 45; i++) { const bet = [10, 20, 50, 100, 1000][i % 5], rows = 8 + (i % 9), risk = ['low', 'mid', 'high'][i % 3], id = rid(), z = await rgs('/mn/play', { ...S, bet, rows, risk, rid: id }); if (!z.j.ok) { good = false; why = z.j; break; }
+      const pay = r2(bet * PAY[rows][risk][z.j.k]); exp = r2(exp - bet + pay);
+      if (z.j.m !== PAY[rows][risk][z.j.k] || z.j.pay !== pay || z.j.balance !== exp || z.j.path.length !== rows || z.j.path.reduce((a, x) => a + x, 0) !== z.j.k) { good = false; why = why || { z: z.j, exp, pay }; }
+      if (i % 9 === 0 && JSON.stringify((await rgs('/mn/play', { ...S, bet, rows, risk, rid: id })).j) !== JSON.stringify(z.j)) { good = false; why = why || 'replay'; } }
+    const list = await mine(gid), bd = (await ag('/bet/' + list[0].id)).bet;
+    ok(L.ok && au.j.game === 'plinko' && au.j.bets.join() === '10,20,50,100,200,500,1000' && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 45 && bd.result.mn === 'plinko' && bd.result.path.length === bd.result.rows && list[0].detail.m === bd.result.m,
+      'Plinko：押注 10～1,000 點、8～16 排、三種風險；投 45 球額度與注單都對，路線落在開出的格子，重送不會多扣', why || { e: e.map((x) => x.j.error), bets: au.j.bets, bal: await bal(), exp, n: list.length });
+  }
+  { // 黃金推幣機：一枚一張注單；倍數只會是表上的數字，演出方式跟倍數對得上
+    const { TABLE } = await import('../lib/engines/mn_pusher.js');
+    const SHOW = Object.fromEntries(TABLE.map((r) => [r.m, r.show]));
+    const gid = 'gold-pusher', L = await ag('/game/launch', { game_id: gid }), S = { sessionID: L.token }, au = await rgs('/mn/auth', S), b0 = await bal();
+    const e = [await rgs('/mn/play', { ...S, bet: 30 }), await rgs('/mn/play', { ...S, bet: '10' }), await rgs('/mn/play', { ...S }), await rgs('/mn/double', { ...S, pick: 'big' })];
+    let exp = b0, good = true, why = null;
+    for (let i = 0; i < 45; i++) { const bet = [10, 20, 50, 100, 1000][i % 5], id = rid(), z = await rgs('/mn/play', { ...S, bet, rid: id }); if (!z.j.ok) { good = false; why = z.j; break; }
+      const pay = r2(bet * z.j.m); exp = r2(exp - bet + pay);
+      if ((z.j.m && SHOW[z.j.m] !== z.j.show) || (!z.j.m && z.j.show !== 'none') || z.j.pay !== pay || z.j.balance !== exp) { good = false; why = why || { z: z.j, exp, pay }; }
+      if (i % 9 === 0 && JSON.stringify((await rgs('/mn/play', { ...S, bet, rid: id })).j) !== JSON.stringify(z.j)) { good = false; why = why || 'replay'; } }
+    const list = await mine(gid), bd = (await ag('/bet/' + list[0].id)).bet;
+    ok(L.ok && au.j.game === 'pusher' && au.j.bets.join() === '10,20,50,100,200,500,1000' && e.every((x) => x.j.error === 'ERR_VAL') && good && (await bal()) === exp && list.length === 45 && bd.result.mn === 'pusher' && list[0].detail.m === bd.result.m,
+      '推幣機：押注 10～1,000 點；投 45 枚額度與注單都對、演出方式跟倍數一致，重送不會多扣', why || { e: e.map((x) => x.j.error), bets: au.j.bets, bal: await bal(), exp, n: list.length });
+  }
 }
 // 夢幻娃娃機：一般下爪一爪一張注單；保夾（付費、免費）先扣住、結束才派彩，一場一張；獎池、關卡、連續沒中都在伺服器
 {
@@ -645,7 +725,7 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const all = await mine(gid), by = Object.fromEntries(all.map((x) => [x.round_id, x])), badBuy = buys.filter(([id, st, pay]) => !by[id] || by[id].stake !== st || by[id].payout !== pay || by[id].detail.cl !== 'buy');
   ok(all.length === rows + buys.length && !badBuy.length && r2(b0 - all.reduce((a, x) => a + x.stake, 0) + all.reduce((a, x) => a + x.payout, 0)) === (await bal()), `娃娃機：注單 ${all.length} 張（一爪一張、一場保夾一張），下注與派彩合計跟額度變化一致`, { n: all.length, rows, buys: buys.length, badBuy });
 }
-ok((await ag('/lobby')).games.filter((x) => x.live).length === 35, '大廳有 35 款可以玩（全部）');
+{ const lg = (await ag('/lobby')).games, n = lg.filter((x) => x.live && !x.id.startsWith('mp-')).length; ok(n === 40, '大廳有 40 款單人遊戲可以玩（多人遊戲看股東代號另外開）', { n, ids: lg.filter((x) => !x.live).map((x) => x.id) }); }
 
 
 // 遊戲開關（維護）
@@ -653,7 +733,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 35, '大廳有 35
   const sw = async (id, off) => bossOk('/game-switch', { game_id: id, off });
   ok((await ge('/game-switch')).code === 'forbidden' && (await ge('/game-switch', { game_id: 'neon-city', off: true })).code === 'forbidden', '只有大股東能開關遊戲');
   let li = await bossOk('/game-switch');
-  ok(li.ok && li.items.length === 37 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋測試老虎機＋35 款，預設都開', li.items && li.items.map((x) => x.id));
+  ok(li.ok && li.items.length === 43 && li.items[0].id === '*' && li.items.every((x) => !x.off), '開關清單：全部遊戲＋42 款，預設都開', li.items && li.items.map((x) => x.id));
   ok(!(await sw('no-such-game', true)).ok, '不存在的遊戲不能設');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
@@ -689,19 +769,20 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 35, '大廳有 35
 }
 
 
-// 後台設定 RTP（上限 97% 寫死）
+// 後台設定 RTP（範圍 75～98% 寫死）
 {
   const set = async (id, target) => bossOk('/game-rtp', { game_id: id, target });
   ok((await ge('/game-rtp')).code === 'forbidden' && (await ge('/game-rtp', { game_id: 'neon-city', target: 90 })).code === 'forbidden', '只有大股東能設定 RTP');
   for (const id of ['neon-city', 'fortune-gods-vault', 'night-market-tycoon']) await set(id, null);
   let li = await bossOk('/game-rtp');
-  ok(li.ok && li.max === 97 && li.items.length === 24 && li.items.every((x) => x.target === null && x.max <= 97 && x.min >= 80 && x.modes.length >= 1 && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：24 款（含 21 點 3 款、小遊戲 3 款、娃娃機）、預設都是原本的數字、上限 97', li.items);
-  ok((await set('neon-city', 98)).code === 'rtp_max' && (await set('neon-city', 97.1)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 97% 一律拒絕');
+  ok(li.ok && li.max === 98 && li.min === 75 && li.items.length === 32 && li.items.every((x) => x.target === null && x.max === 98 && x.min === (x.id === 'dreamy-claw' ? 80 : 75) && x.modes.length >= 1 && 'month' in x && x.modes.every((m) => m.rtp > 78 && m.rtp < 97)), 'RTP 清單：32 款（雷神鍛造廠、Gummie Party、含 21 點 3 款、小遊戲 5 款、骰寶、賽馬賽艇賽車 3 款、娃娃機），每款都有本月實際 RTP、預設都是原本的數字、範圍 75～98（娃娃機 80～98）', li.items);
+  ok((await set('neon-city', 98.1)).code === 'rtp_max' && (await set('neon-city', 99)).code === 'rtp_max' && (await set('neon-city', 500)).code === 'rtp_max', '超過 98% 一律拒絕');
+  ok((await set('neon-city', 74.9)).code === 'rtp_range' && (await set('dreamy-claw', 79.9)).code === 'rtp_range', '低於 75%（娃娃機 80%）拒絕');
   ok((await set('neon-city', 50)).code === 'rtp_range' && !(await set('neon-city', 'abc')).ok && !(await set('neon-city', -5)).ok && !(await set('no-such', 90)).ok, '太低、亂填、不存在的遊戲都拒絕');
   ok((await bossOk('/game-rtp')).items.every((x) => x.target === null), '被拒絕的設定沒有存進去');
-  ok((await set('night-market-tycoon', 90)).target === 90 && (await set('neon-city', 97)).target === 97, '夜市大亨設 90%、NEON 設 97%');
+  ok((await set('night-market-tycoon', 75)).target === 75 && (await set('night-market-tycoon', 90)).target === 90 && (await set('neon-city', 98)).target === 98 && (await set('dreamy-claw', 80)).target === 80 && (await set('dreamy-claw', null)).target === null, '邊界值 75、98、娃娃機 80 都存得進去；夜市大亨設 90%、NEON 設 98%');
   li = await bossOk('/game-rtp');
-  ok(li.items.find((x) => x.id === 'night-market-tycoon').target === 90 && li.items.find((x) => x.id === 'neon-city').target === 97 && li.items.find((x) => x.id === 'fortune-gods-vault').target === null, '設定值讀得回來');
+  ok(li.items.find((x) => x.id === 'night-market-tycoon').target === 90 && li.items.find((x) => x.id === 'neon-city').target === 98 && li.items.find((x) => x.id === 'fortune-gods-vault').target === null, '設定值讀得回來');
   const Lg = await ag('/game/launch', { game_id: 'night-market-tycoon' });
   const p1 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'rt' + Date.now() });
   const Ln = await ag('/game/launch', { game_id: 'neon-city' });
@@ -712,7 +793,7 @@ ok((await ag('/lobby')).games.filter((x) => x.live).length === 35, '大廳有 35
   const mine = (await ag('/bets?mine=1')).items.filter((x) => x.id > 0).slice(0, 3);
   const byGame = (g) => mine.find((x) => x.game_id === g);
   const bd = async (who, g) => (await who('/bet/' + byGame(g).id)).bet.detail;
-  ok((await bd(bossOk, 'night-market-tycoon')).rtp === 90 && (await bd(bossOk, 'neon-city')).rtp === 97 && (await bd(bossOk, 'fortune-gods-vault')).rtp === undefined, '大股東看注單：看得到這一局的 RTP 設定（沒設定的遊戲沒有）');
+  ok((await bd(bossOk, 'night-market-tycoon')).rtp === 90 && (await bd(bossOk, 'neon-city')).rtp === 98 && (await bd(bossOk, 'fortune-gods-vault')).rtp === undefined, '大股東看注單：看得到這一局的 RTP 設定（沒設定的遊戲沒有）');
   ok((await bd(ag, 'night-market-tycoon')).rtp === undefined && (await bd(ge, 'neon-city')).rtp === undefined && !JSON.stringify((await ag('/bets?mine=1')).items.slice(0, 3)).includes('"rtp'), '玩家和其他上線看不到 RTP 設定');
   ok((await set('night-market-tycoon', '')).target === null && (await set('neon-city', null)).target === null, '清空＝改回原本的數字');
   const p4 = await rgs('/ds/play', { sessionID: Lg.token, bet: 10, rid: 'rt2' + Date.now() });

@@ -190,6 +190,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 #cover .tiers{display:flex;gap:16px}
 #cover .tier{appearance:none;width:200px;padding:14px 10px;border-radius:14px;border:1.5px solid rgba(242,200,106,.75);background:linear-gradient(rgba(40,52,45,.92),rgba(6,10,8,.94));box-shadow:0 8px 20px rgba(0,0,0,.6);color:var(--cream);text-align:center}
 #cover .tier:active{transform:translateY(2px)}
+#cover .tier.low{opacity:.4;border-color:rgba(242,200,106,.3)}
 #cover .tier span{display:block;font-size:15px;color:var(--mute)}
 #cover .tier b{display:block;font:800 36px var(--display);color:var(--gold2)}
 #cover .tier small{display:block;font-size:13.5px;color:var(--cream);margin-top:2px}
@@ -257,3 +258,45 @@ button{font:inherit;color:inherit;cursor:pointer}
 .mob #sqz .hd small{font-size:19.5px}.mob #sqz .side{font-size:21px}
 .mob .panel .body{font-size:19.5px}.mob .panel h4{font-size:20px}
 .mob .sidePop small{font-size:17px}
+
+/* 選桌（Jay 12/16：每個底注 8 桌，看得到底池，坐滿可排隊） */
+#cover.tbls h1{font-size:46px}
+#cover.tbls .orn,#cover.tbls>p{display:none}
+#cover.tbls .tiers{display:grid;grid-template-columns:repeat(4,200px);gap:12px 14px;position:relative}
+#cover .back{position:absolute;left:-118px;top:0;appearance:none;padding:8px 14px;border-radius:999px;border:1px solid rgba(242,200,106,.6);background:rgba(0,0,0,.55);color:var(--cream);font-size:15px}
+#cover .tbl{appearance:none;position:relative;height:118px;padding:10px 10px 8px;border-radius:14px;border:1.5px solid rgba(242,200,106,.7);background:linear-gradient(rgba(40,52,45,.92),rgba(6,10,8,.94));box-shadow:0 8px 20px rgba(0,0,0,.6);color:var(--cream);text-align:center}
+#cover .tbl:active{transform:translateY(2px)}
+#cover .tbl span{display:block;font-size:14px;color:var(--mute)}
+#cover .tbl b{display:block;font:800 30px var(--display);color:var(--gold2);line-height:1.15}
+#cover .tbl em{display:block;font-style:normal;font-size:12.5px;color:var(--mute);margin-top:-2px}
+#cover .tbl small{display:block;font-size:13.5px;margin-top:4px}
+#cover .tbl i{position:absolute;top:8px;right:8px;font-style:normal;font-size:12.5px;padding:2px 8px;border-radius:999px;background:#1f7a4a;color:#fff}
+#cover .tbl.full i{background:#8a5a12}
+#cover .tbl.hot{border-color:#ffd56a;box-shadow:0 0 18px rgba(255,200,80,.45),0 8px 20px rgba(0,0,0,.6)}
+#qdlg{display:none;position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.6);align-items:center;justify-content:center}
+#qdlg.on{display:flex}
+#qdlg .box{width:560px;padding:20px 24px;border-radius:16px;border:1.5px solid rgba(242,200,106,.75);background:linear-gradient(#18261f,#070c09);color:var(--cream);text-align:left}
+#qdlg h3{margin:0 0 8px;color:var(--gold2);font-size:22px}
+#qdlg ul{margin:0;padding-left:20px;font-size:16px;line-height:1.6}
+#qdlg .btns{display:flex;gap:12px;justify-content:flex-end;margin-top:14px}
+#qdlg button{appearance:none;padding:10px 18px;border-radius:12px;border:0;font-size:16px;font-weight:700;background:linear-gradient(#ffe08a,#d9a23a);color:#2a1a00}
+#qdlg button.sec{background:#2b3a33;color:var(--cream)}
+#qbar{display:none;position:absolute;left:50%;top:70px;transform:translateX(-50%);z-index:70;padding:8px 10px 8px 18px;border-radius:999px;background:rgba(0,0,0,.75);border:1px solid rgba(242,200,106,.6);color:var(--cream);font-size:16px;align-items:center;gap:12px}
+#qbar.on{display:flex}
+#qbar .tb{position:static}
+/* 手機：選底注、選桌、排隊的字放大（畫面整體縮小約 0.66 倍，換算後最小約 12px） */
+.mob #cover p{font-size:21px}
+.mob #cover .tier{width:220px}
+.mob #cover .tier span{font-size:19px}.mob #cover .tier b{font-size:44px}.mob #cover .tier small{font-size:18px}
+.mob #cover .note{font-size:19px;max-width:1000px}
+.mob #cover.tbls h1{font-size:40px}
+.mob #cover.tbls .tiers{grid-template-columns:repeat(4,232px);gap:12px}
+.mob #cover .tbl{height:156px;padding-top:12px}
+.mob #cover .tbl span{font-size:19px}.mob #cover .tbl b{font-size:40px}.mob #cover .tbl em{font-size:17px}.mob #cover .tbl small{font-size:19px}
+.mob #cover .tbl i{font-size:17px;padding:2px 10px}
+.mob #cover .back{left:-150px;font-size:20px;padding:10px 16px}
+.mob #qdlg .box{width:820px;padding:24px 30px}.mob #qdlg h3{font-size:28px}.mob #qdlg ul{font-size:21px}.mob #qdlg button{font-size:21px;padding:12px 22px}
+.mob #qbar{font-size:21px;top:80px}
+#act .row.late{justify-content:center;margin:-2px 0 6px;padding:3px 10px;border-radius:8px;background:rgba(242,200,106,.16);color:var(--gold2);font-size:14px;font-weight:700}
+.mob #act .row.late{font-size:18px}
+#qbar #qtxt{white-space:nowrap}

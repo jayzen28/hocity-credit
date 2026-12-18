@@ -31,6 +31,9 @@ export function modeName(x) {
   if (d.mn === 'mary') return `押 ${d.n || 1} 種水果` + (d.dbl ? `，比倍 ${d.dbl} 次` : '');
   if (d.mn === 'pin') return `投 ${d.coins || 1} 枚`;
   if (d.mn === 'poke') return `戳 ${d.n || 1} 格` + (d.per ? `（每格 ${fmt(d.per)}）` : '');
+  if (d.mn === 'sicbo') return `押 ${d.n || 1} 門`;
+  if (d.mn === 'plinko') return `${d.rows} 排・${PK_RISK[d.risk] || ''}風險`;
+  if (d.mn === 'pusher') return '投 1 枚';
   if (d.cl === 'grab') return (d.auto ? '自動下爪' : '下爪') + (d.kind && CL_NM[d.kind] ? `：${CL_NM[d.kind]}` : '');
   if (d.cl === 'buy') return (d.free ? '免費保夾模式' : '保夾模式') + `，下爪 ${d.n || 0} 次`;
   if (d.shots) return `射龍門，底注 ${fmt(d.ante)}，射 ${d.shots.length} 手`;
@@ -47,6 +50,9 @@ export function summary(x) {
   if (d.mn === 'mary') return modeName(x) + (x.payout > 0 ? '，中獎' : d.dbl ? '，比倍沒中' : '，未中獎');
   if (d.mn === 'pin') return modeName(x) + `，停在 x${d.m}，` + (x.payout > 0 ? '進紅燈格' : '沒進紅燈格');
   if (d.mn === 'poke') return modeName(x) + (d.wins ? `，中 ${d.wins} 格` : '，都沒中');
+  if (d.mn === 'sicbo') return modeName(x) + (d.dice ? `，開 ${d.dice.join('、')}（${sbTag(d.dice)}）` : '');
+  if (d.mn === 'plinko') return modeName(x) + `，落在 ×${d.m}`;
+  if (d.mn === 'pusher') return modeName(x) + (d.m ? `，${PU_SHOW[d.show] || '中獎'} ×${d.m}` : '，沒有掉落');
   if (d.cl === 'grab') return modeName(x) + (x.payout > 0 ? '，夾中' + (d.hk > 1 ? `（隱藏版 ×${d.hk}）` : '') : '，' + (CL_OUT[d.out] || '沒夾中'));
   if (d.cl === 'buy') return modeName(x) + (d.wins ? `，夾到 ${d.wins} 隻` : x.payout > 0 ? '，沒夾到，送安慰獎' : '，沒夾到');
   if (d.shots) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，平');
@@ -58,7 +64,7 @@ export function summary(x) {
 function board(grid, cell, nRows) {
   if (!Array.isArray(grid) || !grid.length) return '';
   const cols = grid.length, rows = nRows || grid[0].length; let h = '';
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) h += `<span class="bc">${cell(grid[c][r], c, r)}</span>`;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const v = cell(grid[c][r], c, r); h += v === '' ? '<span class="bc nx"></span>' : `<span class="bc">${v}</span>`; } // 空字串＝盤面外（例：鐵砧形）
   return `<div class="bboard" style="grid-template-columns:repeat(${cols},1fr)">${h}</div>`;
 }
 const img = (src, alt) => `<img src="${ASSET}${src}" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy">`;
@@ -232,7 +238,44 @@ function shSteps(round, bet) {
   out.push(`<div class="bstep fin">本局派彩 <b>${fmt(cents / 100)}</b> 點</div>`);
   return out.join('');
 }
-const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps };
+// Gummie Party：每一轉的起始盤面（7×7）、連鎖幾輪、贏分；免費遊戲另列（倍數格在遊戲畫面看得到，這裡只列結果）
+const GUM = ['藍色軟糖', '荷包蛋軟糖', '蘋果軟糖', '愛心軟糖', '甜甜圈軟糖', '小熊軟糖', '彩虹棒棒糖'];
+function gumSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0, k = 0;
+  const encs = [].concat(round.ev && round.ev.b ? [round.ev.b] : [], round.ev && round.ev.f ? round.ev.f : []);
+  const cell = (v) => img(`gummie/assets/${v === 6 ? 'sc' : 'c' + v}.webp`, GUM[v] || '');
+  for (const sp of round.spins || []) {
+    const e = encs[k++] || '', g = [];
+    for (let c = 0; c < 7; c++) { g.push([]); for (let r = 0; r < 7; r++) g[c].push(+e[c * 7 + r]); }
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    if (e.length >= 49) out.push(board(g, cell));
+    if (sp.win > 0) out.push(`<div class="bstep">連鎖消除 ${sp.n} 輪</div>`);
+    if (sp.scat >= 3) out.push(`<div class="bstep">彩虹棒棒糖 ${sp.scat} 個${sp.type === 'free' ? `，免費遊戲 +${sp.add || 5} 次` : '，進入免費遊戲'}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+  }
+  if (round.capped) out.push('<div class="bstep">已達最高 10,000 倍</div>');
+  return out.join('');
+}
+// 雷神鍛造廠：每一轉的開局盤面（鐵砧形 29 格，畫在 8×5 格子上）、重鑄幾次、贏分；免費遊戲另列鍛造倍數
+const FORGE_N = ['鐵錠', '鐵釘', '符文銀幣', '鉗子', '鍛造錘', '盾牌', '符文戰斧', '雷霆長劍', '雷神之錘', '閃電符文（百搭）', '燒紅鐵砧'];
+const FORGE_ROWS = [[0, 7], [1, 7], [3, 6], [3, 6], [2, 7]];
+function forgeSteps(round, bet) {
+  const amt = (v) => fmt(v * bet), out = []; let free = 0, k = 0;
+  const encs = [].concat(round.ev && round.ev.b ? [round.ev.b] : [], round.ev && round.ev.f ? round.ev.f : []);
+  const cell = (v) => (v == null ? '' : img(`forge/assets/s${v}.webp`, FORGE_N[v] || ''));
+  for (const sp of round.spins || []) {
+    const e = (encs[k++] || '').split('|')[0], g = Array.from({ length: 8 }, () => Array(5).fill(null));
+    let i = 0; if (e.length === 29) FORGE_ROWS.forEach(([a, b], r) => { for (let c = a; c <= b; c++) g[c][r] = parseInt(e[i++], 36); });
+    out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
+    if (e.length === 29) out.push(board(g, cell));
+    if (sp.win > 0) out.push(`<div class="bstep">相連消除 ${sp.n} 輪，重鑄 ${sp.rf} 次${sp.type === 'free' && sp.mult > 1 ? `，鍛造倍數 ×${sp.mult}` : ''}</div>`);
+    if (sp.scat >= 3) out.push(`<div class="bstep">燒紅鐵砧 ${sp.scat} 個${sp.type === 'free' ? `，免費遊戲 +${sp.add || 5} 次` : '，進入免費遊戲'}</div>`);
+    out.push(spinSum(sp.win || 0, amt));
+  }
+  if (round.capped) out.push('<div class="bstep">已達最高 10,000 倍</div>');
+  return out.join('');
+}
+const DS_STEPS = { 'royal-crown-777': crownSteps, 'super-777': s7Steps, 'shanghai-nights': shSteps, 'eye-of-horus': g3Steps, 'golden-lucky-lamb': lambSteps, 'hot-cat-girls': catSteps, 'dragon-palace-treasure': dpSteps, 'gummie-party': gumSteps, 'thunder-forge': forgeSteps };
 
 // ---- 彩票（刮刮樂）：一次購買一張注單，裡面每一張票各寫一段。u＝這款的獎金單位（票上的數字 × u ＝ 點數） ----
 const MJ = (k) => (/^[mps]\d$/.test(k) ? k[1] + { m: '萬', p: '筒', s: '條' }[k[0]] : { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' }[k] || k);
@@ -411,9 +454,23 @@ const MARY_NM = { A: '蘋果', O: '橘子', M: '芒果', B: '鈴鐺', W: '西瓜
 const MARY_L = [['O'], ['B'], ['R', 50], ['R'], ['A'], ['A', 3], ['M'], ['W'], ['W', 3], ['L'], ['A'], ['O', 3], ['O'], ['B'], ['7', 3], ['7'], ['A'], ['M', 3], ['M'], ['S'], ['S', 3], ['L'], ['A'], ['B', 3]].map(([s, m]) => (s === 'L' ? null : { s, m: m || MARY_BIG[s], small: !!m }));
 const MARY_EV = { eat: () => '吃燈（這一局沒有派彩）', gift: (r) => `送燈 ×${r.k || r.lights.length}`, sx: () => '小三元（橘子＋芒果＋鈴鐺）', dx: () => '大三元（西瓜＋雙星＋77）', ds: () => '大四喜（四顆蘋果）', train: (r) => `開火車 ${r.n || r.lights.length} 節` };
 const maryLamp = (i) => { const l = MARY_L[i]; return l ? `${l.small ? '小' : ''}${MARY_NM[l.s]} ×${l.m}` : 'LUCKY'; };
+const PK_RISK = { low: '低', mid: '中', high: '高' };
+const PU_SHOW = { coins: '推落金幣', shower: '金幣雨', ingot: '元寶', ingot2: '兩個元寶', bar: '金條' };
 const POKE_NM = { p0: '銘謝惠顧', p1: '頭獎', p2: '二獎', p3: '三獎', p4: '四獎', p5: '五獎', p6: '六獎', p7: '七獎', p8: '八獎', p9: '九獎' };
+// 骰寶押注區的名稱
+const SB_NM = (id) => { if (id === 'big') return '大'; if (id === 'small') return '小'; if (id === 'odd') return '單'; if (id === 'even') return '雙'; if (id === 'any3') return '任何豹子';
+  let m; if ((m = /^t(\d+)$/.exec(id))) return `總和 ${m[1]}`; if ((m = /^d(\d)$/.exec(id))) return `對子 ${m[1]}`; if ((m = /^tr(\d)$/.exec(id))) return `豹子 ${m[1]}`;
+  if ((m = /^c(\d)(\d)$/.exec(id))) return `組合 ${m[1]}、${m[2]}`; if ((m = /^s(\d)$/.exec(id))) return `單骰 ${m[1]}`; return id; };
+const sbTag = (d) => { const s = d[0] + d[1] + d[2]; return d[0] === d[1] && d[1] === d[2] ? `豹子，總和 ${s}` : `總和 ${s}，${s >= 11 ? '大' : '小'}${s % 2 ? '單' : '雙'}`; };
 function mnSteps(r) {
   const out = [];
+  if (r.mn === 'sicbo') {
+    const B = r.bets || {}, W = r.wins || {}, d = r.dice || [];
+    out.push(`<div class="bstep hd">開出 <b>${d.join('、')}</b>（${sbTag(d)}）</div>`);
+    for (const id of Object.keys(B)) out.push(`<div class="bstep">${SB_NM(id)}　押 ${fmt(B[id])}　${hitTag(W[id] || 0)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(Object.values(W).reduce((a, x) => a + x, 0))}</b> 點</div>`);
+    return out.join('');
+  }
   if (r.mn === 'mary') {
     const B = r.bets || {}, u = r.unit || 10, x = r.r || { lights: [] };
     out.push(`<div class="bstep hd">押注（每分 ${fmt(u)} 點）：${Object.keys(MARY_NM).filter((s) => B[s] > 0).map((s) => `${MARY_NM[s]} ${B[s]} 分`).join('、')}</div>`);
@@ -431,6 +488,17 @@ function mnSteps(r) {
     out.push(`<div class="bstep">按白鈕停燈：倍數 <b>×${r.m}</b>，亮紅燈的是第 ${(r.red || []).map((i) => i + 1).join('、')} 格</div>`);
     out.push(`<div class="bstep">鋼珠${r.win ? '落進紅燈格' : '沒有落進紅燈格'}　${hitTag(r.win ? st * r.m : 0)}</div>`);
     out.push(`<div class="bstep fin">派彩 <b>${fmt(r.win ? st * r.m : 0)}</b> 點</div>`);
+  } else if (r.mn === 'pusher') {
+    const pay = Math.round(r.bet * r.m * 100) / 100;
+    out.push(`<div class="bstep hd">投 1 枚，押 ${fmt(r.bet)} 點</div>`);
+    out.push(`<div class="bstep">${r.m ? `${PU_SHOW[r.show] || '中獎'}：<b>×${r.m}</b>` : '這一枚沒有推落任何東西'}　${hitTag(pay)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(pay)}</b> 點</div>`);
+  } else if (r.mn === 'plinko') {
+    const path = r.path || [];
+    out.push(`<div class="bstep hd">押 ${fmt(r.bet)} 點，${r.rows} 排・${PK_RISK[r.risk] || ''}風險</div>`);
+    out.push(`<div class="bstep">珠子路線：${path.map((x) => (x ? '右' : '左')).join(' ')}</div>`);
+    out.push(`<div class="bstep">落在左起第 ${r.k + 1} 格（共 ${r.rows + 1} 格）：<b>×${r.m}</b>　${hitTag(Math.round(r.bet * r.m * 100) / 100)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(Math.round(r.bet * r.m * 100) / 100)}</b> 點</div>`);
   } else {
     const pk = r.picks || []; let sum = 0, wins = 0;
     out.push(`<div class="bstep hd">每格 ${fmt(r.bet)} 點，戳 ${pk.length} 格</div>`);
@@ -535,4 +603,5 @@ export const DETAIL_CSS = `
 .bdet .bc{position:relative;aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.25);border-radius:4px;overflow:hidden}
 .bdet .bc img{width:100%;height:100%;object-fit:contain}
 .bdet .bx{position:absolute;right:1px;bottom:0;color:#ffd34d;font-size:11px;line-height:1.2;text-shadow:0 0 3px #000,0 0 3px #000}
+.bdet .bc.nx{visibility:hidden}
 `;

@@ -205,3 +205,48 @@ for (const [dir, name, v] of [['littlemary', 'mn_mary', 'MARY'], ['pinball', 'mn
   fs.writeFileSync('lib/engines/cl_claw.js', out);
   console.log('cl_claw', out.length);
 }
+
+// 3D 骰寶：引擎是獨立檔（sicbo/engine.js），照抄
+{
+  const src = fs.readFileSync(`${root}/sicbo/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN\)/.test(src) || !/export const AREAS = \{\}/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('sicbo/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/sicbo/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/mn_sicbo.js', out);
+  console.log('mn_sicbo', out.length);
+}
+
+// 雷電 Plinko：引擎是獨立檔（plinko/engine.js），照抄
+{
+  const src = fs.readFileSync(`${root}/plinko/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN\)/.test(src) || !/export const PAY = \{\}/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('plinko/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/plinko/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/mn_plinko.js', out);
+  console.log('mn_plinko', out.length);
+}
+
+// 黃金推幣機：引擎是獨立檔（pusher/engine.js），照抄
+{
+  const src = fs.readFileSync(`${root}/pusher/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN\)/.test(src) || !/export const TABLE = \[/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('pusher/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/pusher/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}`;
+  fs.writeFileSync('lib/engines/mn_pusher.js', out);
+  console.log('mn_pusher', out.length);
+}
+
+// Gummie Party 三消老虎機：引擎是獨立檔（gummie/engine.js），照抄，再補上信用盤要的 BUYS／ENGINE（固定用 96% 版，後台 RTP 用重開調）
+{
+  const src = fs.readFileSync(`${root}/gummie/engine.js`, 'utf8');
+  if (!/export function make\(RTP_IN, opts = \{\}\)/.test(src) || !/export const BUY_COST = 100;/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('gummie/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/gummie/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}\n// ---- 信用盤 ----\nexport const ENGINE = { M: make(BASE_RTP) };\nexport const BUYS = [{ x: BUY_COST, name: '免費遊戲' }];\n`;
+  fs.writeFileSync('lib/engines/gummie.js', out);
+  console.log('gummie', out.length);
+}
+
+// 雷神鍛造廠（鐵砧 29 格相連消除＋重鑄）：引擎是獨立檔（forge/engine.js），照抄，再補上信用盤要的 BUYS／ENGINE（固定用 96% 版，後台 RTP 用重開調）
+{
+  const src = fs.readFileSync(`${root}/forge/engine.js`, 'utf8');
+  if (!/export function play\(rnd, \{ rtp = BASE_RTP/.test(src) || !/export function replay\(ev/.test(src) || !/export const BUY_COST = 100;/.test(src) || /document\.|window\.|localStorage/.test(src)) throw new Error('forge/engine.js: 寫法變了');
+  const out = `// 由 dopeslot/forge/engine.js 照抄（scripts/sync-engines.mjs），不要手改\n${src}\n// ---- 信用盤 ----\nexport const ENGINE = { play, buy, evOf, replay };\nexport const BUYS = [{ x: BUY_COST, name: '免費遊戲' }];\n`;
+  fs.writeFileSync('lib/engines/forge.js', out);
+  console.log('forge', out.length);
+}
