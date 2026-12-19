@@ -34,6 +34,7 @@ export function modeName(x) {
   if (d.mn === 'sicbo') return `押 ${d.n || 1} 門`;
   if (d.mn === 'plinko') return `${d.rows} 排・${PK_RISK[d.risk] || ''}風險`;
   if (d.mn === 'pusher') return '投 1 枚';
+  if (d.mn === 'lantern') return d.ac ? `自動收手 ${d.ac} 倍` : '手動收手';
   if (d.cl === 'grab') return (d.auto ? '自動下爪' : '下爪') + (d.kind && CL_NM[d.kind] ? `：${CL_NM[d.kind]}` : '');
   if (d.cl === 'buy') return (d.free ? '免費保夾模式' : '保夾模式') + `，下爪 ${d.n || 0} 次`;
   if (d.shots) return `射龍門，底注 ${fmt(d.ante)}，射 ${d.shots.length} 手`;
@@ -53,6 +54,7 @@ export function summary(x) {
   if (d.mn === 'sicbo') return modeName(x) + (d.dice ? `，開 ${d.dice.join('、')}（${sbTag(d.dice)}）` : '');
   if (d.mn === 'plinko') return modeName(x) + `，落在 ×${d.m}`;
   if (d.mn === 'pusher') return modeName(x) + (d.m ? `，${PU_SHOW[d.show] || '中獎'} ×${d.m}` : '，沒有掉落');
+  if (d.mn === 'lantern') return modeName(x) + (d.m ? `，${d.m} 倍收手` : `，${Number(d.crash).toFixed(2)} 倍燒毀`);
   if (d.cl === 'grab') return modeName(x) + (x.payout > 0 ? '，夾中' + (d.hk > 1 ? `（隱藏版 ×${d.hk}）` : '') : '，' + (CL_OUT[d.out] || '沒夾中'));
   if (d.cl === 'buy') return modeName(x) + (d.wins ? `，夾到 ${d.wins} 隻` : x.payout > 0 ? '，沒夾到，送安慰獎' : '，沒夾到');
   if (d.shots) return modeName(x) + (x.payout > x.stake ? '，贏' : x.payout < x.stake ? '，輸' : '，平');
@@ -493,6 +495,12 @@ function mnSteps(r) {
     const pay = Math.round(r.bet * r.m * 100) / 100;
     out.push(`<div class="bstep hd">投 1 枚，押 ${fmt(r.bet)} 點</div>`);
     out.push(`<div class="bstep">${r.m ? `${PU_SHOW[r.show] || '中獎'}：<b>×${r.m}</b>` : '這一枚沒有推落任何東西'}　${hitTag(pay)}</div>`);
+    out.push(`<div class="bstep fin">派彩 <b>${fmt(pay)}</b> 點</div>`);
+  } else if (r.mn === 'lantern') {
+    const pay = Math.round(r.bet * r.cash * 100) / 100;
+    out.push(`<div class="bstep hd">放一盞天燈，押 ${fmt(r.bet)} 點${r.ac ? `，自動收手設在 ${r.ac} 倍` : ''}</div>`);
+    out.push(`<div class="bstep">這一盞的燒毀倍數：<b>${r.crash >= 1000 ? '飛到最高倍沒有燒毀' : '×' + Number(r.crash).toFixed(2)}</b></div>`);
+    out.push(`<div class="bstep">${r.cash ? `在 <b>×${Number(r.cash).toFixed(2)}</b> 收手${r.auto ? '（系統代為結算）' : ''}` : '沒有在燒毀前收手'}　${hitTag(pay)}</div>`);
     out.push(`<div class="bstep fin">派彩 <b>${fmt(pay)}</b> 點</div>`);
   } else if (r.mn === 'plinko') {
     const path = r.path || [];
