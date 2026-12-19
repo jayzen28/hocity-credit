@@ -356,6 +356,14 @@ for (const [gid, gname] of [['eye-of-horus', '荷魯斯之眼'], ['golden-lucky-
   const last = (await ag('/bets?mine=1&game=' + gid)).items.filter((x) => x.id > 0), bd = (await ag('/bet/' + last[0].id)).bet;
   ok(last.length === 13 && bd.bet_no && bd.result.round.ev.f.length === bd.result.round.spins.length && bd.detail.buy === 0 && bd.stake === 1000, gname + '：注單有注單號與每一轉的盤面', { n: last.length, d: bd.detail });
 }
+// 雷神鍛造廠：雷神降雷（劈碎 n×n 區塊補符號）要記在 ev 裡，遊戲頁重播一樣；注單明細有 st
+{
+  const { DS_DRAW } = await import('../lib/ds-engines.js'), { replay } = await import('../lib/engines/forge.js');
+  let x = 9; const rng = () => { x = (x * 16807) % 2147483647; return (x - 1) / 2147483646; };
+  let st = 0, bad = 0, sizes = new Set();
+  for (let i = 0; i < 3000; i++) { const d = DS_DRAW.forge(rng, i % 100 === 0); for (const sp of d.round.spins) if (sp.st) { st++; sizes.add(sp.st); } if (Math.abs(replay(d.round.ev).total - d.round.total) > 1e-9) bad++; }
+  ok(st > 250 && bad === 0 && sizes.size === 3, '雷神鍛造廠：雷神降雷有記在注單、2×2／3×3／4×4 都會出現、重播一樣', { st, bad, sizes: [...sizes] });
+}
 // 皇冠水果盤：20 條線、沒有購買免費遊戲
 {
   const gid = 'royal-crown-777', gname = '皇冠水果盤';

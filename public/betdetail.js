@@ -268,6 +268,7 @@ function forgeSteps(round, bet) {
     let i = 0; if (e.length === 29) FORGE_ROWS.forEach(([a, b], r) => { for (let c = a; c <= b; c++) g[c][r] = parseInt(e[i++], 36); });
     out.push(spinHd(sp, sp.type === 'free' ? ++free : 0));
     if (e.length === 29) out.push(board(g, cell));
+    if (sp.st) out.push(`<div class="bstep">雷神降雷，劈碎 ${sp.st}×${sp.st} 區塊並補上新符號</div>`);
     if (sp.win > 0) out.push(`<div class="bstep">相連消除 ${sp.n} 輪，重鑄 ${sp.rf} 次${sp.type === 'free' && sp.mult > 1 ? `，鍛造倍數 ×${sp.mult}` : ''}</div>`);
     if (sp.scat >= 3) out.push(`<div class="bstep">燒紅鐵砧 ${sp.scat} 個${sp.type === 'free' ? `，免費遊戲 +${sp.add || 5} 次` : '，進入免費遊戲'}</div>`);
     out.push(spinSum(sp.win || 0, amt));
